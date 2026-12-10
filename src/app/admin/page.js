@@ -10,6 +10,13 @@ import MatriksNilaiTab from '@/components/admin/MatriksNilaiTab';
 import SimulasiSawTab from '@/components/admin/SimulasiSawTab';
 import LaporanEksporTab from '@/components/admin/LaporanEksporTab';
 
+const ADMIN_SCENE_CANDIDATES = [
+  '/admin-scene.jpg',
+  '/admin-scene.jpeg',
+  '/admin-scene.png',
+  '/admin-scene.webp',
+];
+
 function EyeToggleButton({ visible, onToggle, label }) {
   return (
     <button
@@ -17,7 +24,7 @@ function EyeToggleButton({ visible, onToggle, label }) {
       onClick={onToggle}
       aria-label={label}
       title={visible ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
-      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#4A5D52] transition hover:text-[#183626] focus:outline-none"
+      className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-[#4A5D52] transition hover:bg-slate-100 hover:text-[#183626] focus:outline-none"
     >
       {visible ? (
         <svg
@@ -51,6 +58,46 @@ function EyeToggleButton({ visible, onToggle, label }) {
         </svg>
       )}
     </button>
+  );
+}
+
+function AdminAvatarBadge() {
+  return (
+    <div className="anim-admin-avatar flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-[#183626] bg-[#E8F1F5] shadow-[0_3px_0_#183626]">
+      <svg viewBox="0 0 64 64" className="h-12 w-12" fill="none">
+        {/* Rambut & Kepala */}
+        <circle cx="32" cy="24" r="13" fill="#2F241D" />
+        <circle cx="32" cy="26" r="10.5" fill="#F8D5B8" stroke="#183626" strokeWidth="2.2" />
+        <path
+          d="M21.5 23C22.5 16.5 27 14 32 14C37 14 41.5 16.5 42.5 23C39 20.5 35.5 20 32 20C28.5 20 25 20.5 21.5 23Z"
+          fill="#2F241D"
+        />
+        {/* Kacamata & Mata */}
+        <circle cx="28.2" cy="26" r="3" fill="#FFFFFF" stroke="#183626" strokeWidth="1.8" />
+        <circle cx="35.8" cy="26" r="3" fill="#FFFFFF" stroke="#183626" strokeWidth="1.8" />
+        <line x1="31.2" y1="26" x2="32.8" y2="26" stroke="#183626" strokeWidth="1.8" />
+        <circle cx="28.2" cy="26" r="1.1" fill="#183626" />
+        <circle cx="35.8" cy="26" r="1.1" fill="#183626" />
+        {/* Senyum */}
+        <path
+          d="M29.5 30.8C30.8 32.2 33.2 32.2 34.5 30.8"
+          stroke="#183626"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+        {/* Baju Biru Muda Admin */}
+        <path
+          d="M17 54V45C17 40.5 20.8 37.5 25.5 37.5H38.5C43.2 37.5 47 40.5 47 45V54"
+          fill="#8BB8D8"
+          stroke="#183626"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+        <path d="M28 37.5L32 44L36 37.5" fill="#FFFFFF" stroke="#183626" strokeWidth="1.8" />
+        <line x1="23" y1="45" x2="23" y2="54" stroke="#183626" strokeWidth="2" />
+        <line x1="41" y1="45" x2="41" y2="54" stroke="#183626" strokeWidth="2" />
+      </svg>
+    </div>
   );
 }
 
@@ -135,6 +182,7 @@ export default function AdminPage() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authInfo, setAuthInfo] = useState('');
+  const [sceneIdx, setSceneIdx] = useState(0);
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -147,6 +195,9 @@ export default function AdminPage() {
     topAlternatif: [],
   });
   const [loading, setLoading] = useState(false);
+
+  const sceneSrc =
+    sceneIdx < ADMIN_SCENE_CANDIDATES.length ? ADMIN_SCENE_CANDIDATES[sceneIdx] : null;
 
   // Mencegah useEffect berjalan dua kali pada React Strict Mode
   const hasInitializedAuth = useRef(false);
@@ -400,69 +451,375 @@ export default function AdminPage() {
   // Tampilan Halaman Login / Reset Password
   if (!isAuthenticated) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F6F6EE] px-4 py-10 font-sans text-[#183626]">
-        <div className="grid w-full max-w-4xl grid-cols-1 overflow-hidden rounded-3xl border-2 border-[#183626] bg-white shadow-[0_6px_0_#1B5E3A] md:grid-cols-12">
-          {/* Panel Kiri */}
-          <div className="flex flex-col justify-between bg-[#1B5E3A] p-8 text-white md:col-span-5">
+      <div className="flex min-h-screen items-center justify-center bg-[#F3F5EB] px-4 py-8 font-sans text-[#183626] sm:px-8">
+        {/* Animasi CSS murni — langsung aktif tanpa install paket tambahan */}
+        <style>{`
+          @keyframes adminKarakterGerak {
+            0%, 100% { transform: translateY(0px) scale(1); }
+            50% { transform: translateY(-6px) scale(1.015); }
+          }
+          @keyframes adminBadgeGoyang {
+            0%, 100% { transform: rotate(3deg) translateY(0px); }
+            50% { transform: rotate(5deg) translateY(-4px); }
+          }
+          @keyframes adminKilau {
+            0%, 100% { transform: scale(0.85) rotate(0deg); opacity: 0.45; }
+            50% { transform: scale(1.25) rotate(18deg); opacity: 1; }
+          }
+          @keyframes adminAvatarAngguk {
+            0%, 100% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(-3px) rotate(-2deg); }
+          }
+          @keyframes adminKartuMasuk {
+            0% { opacity: 0; transform: translateY(14px); }
+            100% { opacity: 1; transform: translateY(0px); }
+          }
+          .anim-admin-karakter {
+            transform-origin: bottom center;
+            animation: adminKarakterGerak 3.6s ease-in-out infinite;
+          }
+          .anim-admin-badge {
+            animation: adminBadgeGoyang 2.8s ease-in-out infinite;
+          }
+          .anim-admin-kilau {
+            animation: adminKilau 2.5s ease-in-out infinite;
+          }
+          .anim-admin-avatar {
+            animation: adminAvatarAngguk 3.2s ease-in-out infinite;
+          }
+          .anim-admin-masuk {
+            animation: adminKartuMasuk 0.45s ease-out both;
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .anim-admin-karakter,
+            .anim-admin-badge,
+            .anim-admin-kilau,
+            .anim-admin-avatar,
+            .anim-admin-masuk {
+              animation: none !important;
+            }
+          }
+        `}</style>
+
+        <div className="mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-12">
+          {/* KARTU KIRI: Krem Polkadot + Badge Khusus Admin + Judul + Ilustrasi 4 Karakter Bergerak */}
+          <div
+            className="anim-admin-masuk relative flex flex-col justify-between overflow-hidden rounded-[28px] border-2 border-[#183626] p-6 shadow-[0_6px_0_#1B5E3A] sm:p-9 lg:col-span-7"
+            style={{
+              backgroundColor: '#F3EBDD',
+              backgroundImage: 'radial-gradient(#DFD2BC 1.75px, transparent 1.75px)',
+              backgroundSize: '22px 22px',
+            }}
+          >
             <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-lg font-extrabold tracking-tight text-[#F7D02C]">
-                  SaranKost
-                </span>
-                <span className="rounded-full bg-[#F7D02C] px-3 py-0.5 text-[11px] font-extrabold text-[#183626]">
+              <div className="flex items-center justify-between gap-3">
+                <Link href="/" className="flex items-center gap-2 focus:outline-none">
+                  <img
+                    src="/logo-sarankost.png"
+                    alt="Logo SaranKost"
+                    className="h-9 w-auto object-contain"
+                  />
+                  <span className="text-xl font-extrabold tracking-tight text-[#1B5E3A] sm:text-2xl">
+                    SaranKost
+                  </span>
+                </Link>
+
+                <span className="anim-admin-badge rounded-full border-2 border-[#183626] bg-[#F7D02C] px-3.5 py-1 text-xs font-extrabold text-[#183626] shadow-[0_2px_0_#183626]">
                   Khusus admin
                 </span>
               </div>
-              <h1 className="mt-10 text-3xl font-extrabold leading-tight">
+
+              <h1 className="mt-6 max-w-md text-2xl font-extrabold leading-[1.15] text-[#183626] sm:text-4xl">
                 Kelola data kos dan hitung SAW dengan mudah.
               </h1>
+
+              <p className="mt-3 text-xs leading-relaxed text-[#4A5D52] sm:text-sm">
+                Pengguna umum tidak perlu login untuk mencari kos.
+              </p>
             </div>
-            <p className="mt-10 text-xs text-white/80">
-              Pengguna umum tidak perlu login untuk mencari kos.
-            </p>
+
+            {/* Ilustrasi 4 Mahasiswa & Rumah Kost dengan Animasi Gerak Halus */}
+            <div className="relative mt-6 overflow-hidden rounded-2xl">
+              <span
+                aria-hidden="true"
+                className="anim-admin-kilau pointer-events-none absolute top-3 left-4 z-10 text-base font-extrabold text-[#F7D02C]"
+              >
+                ✦
+              </span>
+              <span
+                aria-hidden="true"
+                className="anim-admin-kilau pointer-events-none absolute top-5 right-6 z-10 text-sm font-extrabold text-[#F7D02C]"
+                style={{ animationDelay: '1.1s' }}
+              >
+                ✦
+              </span>
+
+              {sceneSrc ? (
+                <img
+                  src={sceneSrc}
+                  alt="Ilustrasi mahasiswa dan rumah kost De La Salle"
+                  onError={() => setSceneIdx((prev) => prev + 1)}
+                  className="anim-admin-karakter block h-auto w-full select-none object-contain"
+                />
+              ) : (
+                <div className="flex h-40 items-center justify-center rounded-2xl border border-dashed border-[#183626]/30 bg-white/60 text-xs font-semibold text-[#4A5D52]">
+                  Simpan gambar karakter ke public/admin-scene.jpg
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Panel Kanan: Form Autentikasi */}
-          <div className="p-8 md:col-span-7">
-            {authMode === 'login' && (
-              <>
-                <h2 className="text-2xl font-extrabold text-[#183626]">Masuk admin</h2>
-                <p className="mt-1 text-xs text-[#4A5D52]">
-                  Masukkan akun admin untuk mengelola alternatif dan kriteria.
-                </p>
-
-                {authError && (
-                  <div className="mt-4 rounded-xl border border-red-400 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
-                    {authError}
-                  </div>
-                )}
-
-                {authInfo && (
-                  <div className="mt-4 rounded-xl border border-[#1B5E3A] bg-[#DCEAD7] px-4 py-2.5 text-xs font-semibold text-[#183626]">
-                    {authInfo}
-                  </div>
-                )}
-
-                <form onSubmit={handleLogin} className="mt-5 space-y-4">
-                  <div>
-                    <label className="block text-xs font-extrabold text-[#183626]">
-                      Email admin
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="admin@email.com"
-                      className="mt-1.5 w-full rounded-full border-2 border-[#183626] px-4 py-2 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
-                    />
+          {/* KARTU KANAN: Form Masuk / Reset Kata Sandi */}
+          <div className="anim-admin-masuk flex justify-center lg:col-span-5">
+            <div className="w-full max-w-md rounded-[28px] border-2 border-[#183626] bg-white p-7 shadow-[6px_6px_0_#1B5E3A] sm:p-8">
+              {authMode === 'login' && (
+                <>
+                  {/* Header Avatar + Halo, admin! + Masuk admin */}
+                  <div className="flex items-center gap-3.5">
+                    <AdminAvatarBadge />
+                    <div>
+                      <p className="text-xs font-bold text-[#4A5D52]">Halo, admin!</p>
+                      <h2 className="text-2xl font-extrabold leading-tight text-[#183626]">
+                        Masuk admin
+                      </h2>
+                    </div>
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between">
+                  <p className="mt-3 text-xs text-[#4A5D52]">
+                    Masukkan akun untuk mengelola alternatif dan kriteria.
+                  </p>
+
+                  {authError && (
+                    <div className="mt-4 rounded-xl border border-red-400 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
+                      {authError}
+                    </div>
+                  )}
+
+                  {authInfo && (
+                    <div className="mt-4 rounded-xl border border-[#1B5E3A] bg-[#DCEAD7] px-4 py-2.5 text-xs font-semibold text-[#183626]">
+                      {authInfo}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleLogin} className="mt-5 space-y-4">
+                    <div>
                       <label className="block text-xs font-extrabold text-[#183626]">
-                        Kata sandi
+                        Email admin
                       </label>
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="admin@email.com"
+                        className="mt-1.5 w-full rounded-xl border-2 border-[#183626] bg-white px-4 py-2.5 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-extrabold text-[#183626]">
+                          Kata sandi
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('forgot');
+                            setAuthError('');
+                            setAuthInfo('');
+                          }}
+                          className="text-[11px] font-bold text-[#1B5E3A] hover:underline focus:outline-none"
+                        >
+                          Lupa kata sandi?
+                        </button>
+                      </div>
+                      <div className="relative mt-1.5">
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full rounded-xl border-2 border-[#183626] bg-white py-2.5 pl-4 pr-11 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+                        />
+                        <EyeToggleButton
+                          visible={showPassword}
+                          onToggle={() => setShowPassword((prev) => !prev)}
+                          label="Tampilkan atau sembunyikan kata sandi"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 pt-2">
+                      <button
+                        type="submit"
+                        disabled={authLoading}
+                        className="w-full cursor-pointer rounded-full border-2 border-[#183626] bg-[#1B5E3A] py-2.5 text-xs font-extrabold text-white transition hover:brightness-110 active:translate-y-[1px] disabled:opacity-60"
+                      >
+                        {authLoading ? 'Memeriksa akun...' : 'Masuk'}
+                      </button>
+                      <Link
+                        href="/"
+                        className="block w-full rounded-full border-2 border-[#183626] bg-white py-2.5 text-center text-xs font-extrabold text-[#183626] transition hover:bg-slate-100"
+                      >
+                        Kembali ke beranda
+                      </Link>
+                    </div>
+                  </form>
+                </>
+              )}
+
+              {authMode === 'forgot' && (
+                <>
+                  <div className="flex items-center gap-3.5">
+                    <AdminAvatarBadge />
+                    <div>
+                      <p className="text-xs font-bold text-[#4A5D52]">Pemulihan akun</p>
+                      <h2 className="text-2xl font-extrabold leading-tight text-[#183626]">
+                        Reset kata sandi
+                      </h2>
+                    </div>
+                  </div>
+
+                  <p className="mt-3 text-xs leading-relaxed text-[#4A5D52]">
+                    Masukkan email admin yang terdaftar. Kami akan mengirimkan tautan pemulihan kata sandi ke email tersebut.
+                  </p>
+
+                  {authError && (
+                    <div className="mt-4 rounded-xl border border-red-400 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
+                      {authError}
+                    </div>
+                  )}
+
+                  {authInfo && (
+                    <div className="mt-4 rounded-xl border border-[#1B5E3A] bg-[#DCEAD7] px-4 py-2.5 text-xs font-semibold text-[#183626]">
+                      {authInfo}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleSendResetLink} className="mt-5 space-y-4">
+                    <div>
+                      <label className="block text-xs font-extrabold text-[#183626]">
+                        Email admin
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="admin@email.com"
+                        className="mt-1.5 w-full rounded-xl border-2 border-[#183626] bg-white px-4 py-2.5 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+                      />
+                    </div>
+
+                    <div className="space-y-2.5 pt-2">
+                      <button
+                        type="submit"
+                        disabled={authLoading}
+                        className="w-full cursor-pointer rounded-full border-2 border-[#183626] bg-[#F7D02C] py-2.5 text-xs font-extrabold text-[#183626] transition hover:brightness-95 active:translate-y-[1px] disabled:opacity-60"
+                      >
+                        {authLoading ? 'Mengirim tautan...' : 'Kirim tautan reset ke email'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('login');
+                          setAuthError('');
+                          setAuthInfo('');
+                        }}
+                        className="w-full rounded-full border-2 border-[#183626] bg-white py-2.5 text-xs font-extrabold text-[#183626] transition hover:bg-slate-100"
+                      >
+                        Kembali ke halaman masuk
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
+
+              {authMode === 'reset_password' && (
+                <>
+                  <div className="flex items-center gap-3.5">
+                    <AdminAvatarBadge />
+                    <div>
+                      <p className="text-xs font-bold text-[#4A5D52]">Keamanan akun</p>
+                      <h2 className="text-2xl font-extrabold leading-tight text-[#183626]">
+                        Buat kata sandi baru
+                      </h2>
+                    </div>
+                  </div>
+
+                  <p className="mt-3 text-xs text-[#4A5D52]">
+                    Masukkan kata sandi baru untuk akun admin Anda.
+                  </p>
+
+                  {authError && (
+                    <div className="mt-4 rounded-xl border border-red-400 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
+                      {authError}
+                    </div>
+                  )}
+
+                  {authInfo && (
+                    <div className="mt-4 rounded-xl border border-[#1B5E3A] bg-[#DCEAD7] px-4 py-2.5 text-xs font-semibold text-[#183626]">
+                      {authInfo}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleUpdateNewPassword} className="mt-5 space-y-4">
+                    <div>
+                      <label className="block text-xs font-extrabold text-[#183626]">
+                        Kata sandi baru (minimal 6 karakter)
+                      </label>
+                      <div className="relative mt-1.5">
+                        <input
+                          type={showNewPassword ? 'text' : 'password'}
+                          minLength={6}
+                          required
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full rounded-xl border-2 border-[#183626] bg-white py-2.5 pl-4 pr-11 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+                        />
+                        <EyeToggleButton
+                          visible={showNewPassword}
+                          onToggle={() => setShowNewPassword((prev) => !prev)}
+                          label="Tampilkan atau sembunyikan kata sandi baru"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-extrabold text-[#183626]">
+                        Ulangi kata sandi baru
+                      </label>
+                      <div className="relative mt-1.5">
+                        <input
+                          type={showConfirmPassword ? 'text' : 'password'}
+                          minLength={6}
+                          required
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full rounded-xl border-2 border-[#183626] bg-white py-2.5 pl-4 pr-11 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+                        />
+                        <EyeToggleButton
+                          visible={showConfirmPassword}
+                          onToggle={() => setShowConfirmPassword((prev) => !prev)}
+                          label="Tampilkan atau sembunyikan konfirmasi kata sandi"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 pt-2">
+                      <button
+                        type="submit"
+                        disabled={authLoading}
+                        className="w-full cursor-pointer rounded-full border-2 border-[#183626] bg-[#1B5E3A] py-2.5 text-xs font-extrabold text-white transition hover:brightness-110 active:translate-y-[1px] disabled:opacity-60"
+                      >
+                        {authLoading ? 'Menyimpan kata sandi...' : 'Simpan kata sandi baru'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -470,192 +827,15 @@ export default function AdminPage() {
                           setAuthError('');
                           setAuthInfo('');
                         }}
-                        className="text-[11px] font-bold text-[#1B5E3A] hover:underline"
+                        className="w-full rounded-full border-2 border-[#183626] bg-white py-2.5 text-xs font-extrabold text-[#183626] transition hover:bg-slate-100"
                       >
-                        Lupa kata sandi?
+                        Minta tautan reset baru
                       </button>
                     </div>
-                    <div className="relative mt-1.5">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full rounded-full border-2 border-[#183626] py-2 pl-4 pr-10 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
-                      />
-                      <EyeToggleButton
-                        visible={showPassword}
-                        onToggle={() => setShowPassword((prev) => !prev)}
-                        label="Tampilkan atau sembunyikan kata sandi"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5 pt-2">
-                    <button
-                      type="submit"
-                      disabled={authLoading}
-                      className="w-full rounded-full border-2 border-[#183626] bg-[#1B5E3A] py-2.5 text-xs font-extrabold text-white transition hover:brightness-110 disabled:opacity-60"
-                    >
-                      {authLoading ? 'Memeriksa akun...' : 'Masuk'}
-                    </button>
-                    <Link
-                      href="/"
-                      className="block w-full rounded-full border-2 border-[#183626] bg-white py-2 text-center text-xs font-extrabold text-[#183626] transition hover:bg-slate-100"
-                    >
-                      Kembali ke beranda
-                    </Link>
-                  </div>
-                </form>
-              </>
-            )}
-
-            {authMode === 'forgot' && (
-              <>
-                <h2 className="text-2xl font-extrabold text-[#183626]">Reset kata sandi</h2>
-                <p className="mt-1 text-xs text-[#4A5D52]">
-                  Masukkan email admin yang terdaftar. Kami akan mengirimkan tautan pemulihan kata sandi ke email tersebut.
-                </p>
-
-                {authError && (
-                  <div className="mt-4 rounded-xl border border-red-400 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
-                    {authError}
-                  </div>
-                )}
-
-                {authInfo && (
-                  <div className="mt-4 rounded-xl border border-[#1B5E3A] bg-[#DCEAD7] px-4 py-2.5 text-xs font-semibold text-[#183626]">
-                    {authInfo}
-                  </div>
-                )}
-
-                <form onSubmit={handleSendResetLink} className="mt-5 space-y-4">
-                  <div>
-                    <label className="block text-xs font-extrabold text-[#183626]">
-                      Email admin
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="admin@email.com"
-                      className="mt-1.5 w-full rounded-full border-2 border-[#183626] px-4 py-2 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
-                    />
-                  </div>
-
-                  <div className="space-y-2.5 pt-2">
-                    <button
-                      type="submit"
-                      disabled={authLoading}
-                      className="w-full rounded-full border-2 border-[#183626] bg-[#F7D02C] py-2.5 text-xs font-extrabold text-[#183626] transition hover:brightness-95 disabled:opacity-60"
-                    >
-                      {authLoading ? 'Mengirim tautan...' : 'Kirim tautan reset ke email'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('login');
-                        setAuthError('');
-                        setAuthInfo('');
-                      }}
-                      className="w-full rounded-full border-2 border-[#183626] bg-white py-2 text-xs font-extrabold text-[#183626] hover:bg-slate-100"
-                    >
-                      Kembali ke halaman masuk
-                    </button>
-                  </div>
-                </form>
-              </>
-            )}
-
-            {authMode === 'reset_password' && (
-              <>
-                <h2 className="text-2xl font-extrabold text-[#183626]">Buat kata sandi baru</h2>
-                <p className="mt-1 text-xs text-[#4A5D52]">
-                  Masukkan kata sandi baru untuk akun admin Anda.
-                </p>
-
-                {authError && (
-                  <div className="mt-4 rounded-xl border border-red-400 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
-                    {authError}
-                  </div>
-                )}
-
-                {authInfo && (
-                  <div className="mt-4 rounded-xl border border-[#1B5E3A] bg-[#DCEAD7] px-4 py-2.5 text-xs font-semibold text-[#183626]">
-                    {authInfo}
-                  </div>
-                )}
-
-                <form onSubmit={handleUpdateNewPassword} className="mt-5 space-y-4">
-                  <div>
-                    <label className="block text-xs font-extrabold text-[#183626]">
-                      Kata sandi baru (minimal 6 karakter)
-                    </label>
-                    <div className="relative mt-1.5">
-                      <input
-                        type={showNewPassword ? 'text' : 'password'}
-                        minLength={6}
-                        required
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full rounded-full border-2 border-[#183626] py-2 pl-4 pr-10 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
-                      />
-                      <EyeToggleButton
-                        visible={showNewPassword}
-                        onToggle={() => setShowNewPassword((prev) => !prev)}
-                        label="Tampilkan atau sembunyikan kata sandi baru"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-extrabold text-[#183626]">
-                      Ulangi kata sandi baru
-                    </label>
-                    <div className="relative mt-1.5">
-                      <input
-                        type={showConfirmPassword ? 'text' : 'password'}
-                        minLength={6}
-                        required
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full rounded-full border-2 border-[#183626] py-2 pl-4 pr-10 text-xs font-medium text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
-                      />
-                      <EyeToggleButton
-                        visible={showConfirmPassword}
-                        onToggle={() => setShowConfirmPassword((prev) => !prev)}
-                        label="Tampilkan atau sembunyikan konfirmasi kata sandi"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5 pt-2">
-                    <button
-                      type="submit"
-                      disabled={authLoading}
-                      className="w-full rounded-full border-2 border-[#183626] bg-[#1B5E3A] py-2.5 text-xs font-extrabold text-white transition hover:brightness-110 disabled:opacity-60"
-                    >
-                      {authLoading ? 'Menyimpan kata sandi...' : 'Simpan kata sandi baru'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('forgot');
-                        setAuthError('');
-                        setAuthInfo('');
-                      }}
-                      className="w-full rounded-full border-2 border-[#183626] bg-white py-2 text-xs font-extrabold text-[#183626] hover:bg-slate-100"
-                    >
-                      Minta tautan reset baru
-                    </button>
-                  </div>
-                </form>
-              </>
-            )}
+                  </form>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -673,23 +853,27 @@ export default function AdminPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F6EE] font-sans text-[#183626] md:flex-row">
-      {/* Sidebar Kiri */}
-      <aside className="flex w-full shrink-0 flex-col justify-between border-b-2 border-[#183626] bg-[#1B5E3A] p-5 text-white md:sticky md:top-0 md:h-screen md:w-64 md:border-b-0 md:border-r-2 lg:w-72">
+      {/* Sidebar Kiri — Hijau Sage Lembut (#DCEAD7) agar logo tampil menyatu tanpa kotak */}
+      <aside className="flex w-full shrink-0 flex-col justify-between border-b-2 border-[#183626] bg-[#DCEAD7] p-5 text-[#183626] md:sticky md:top-0 md:h-screen md:w-64 md:border-b-0 md:border-r-2 lg:w-72">
         <div>
           {/* Brand & Tombol Mobile */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <span className="inline-block h-8 w-8 rounded-xl border-2 border-[#183626] bg-[#F7D02C] shadow-sm" />
+              <img
+                src="/logo-sarankost.png"
+                alt="Logo SaranKost"
+                className="h-11 w-auto shrink-0 object-contain"
+              />
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="text-lg font-extrabold tracking-tight text-white">
+                  <span className="text-lg font-extrabold tracking-tight text-[#183626]">
                     SaranKost
                   </span>
-                  <span className="rounded-full bg-[#F7D02C] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
+                  <span className="rounded-full border border-[#183626] bg-[#F7D02C] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
                     Admin
                   </span>
                 </div>
-                <p className="text-[11px] text-white/75">Panel Pengelola SPK</p>
+                <p className="text-[11px] font-medium text-[#4A5D52]">Panel Pengelola SPK</p>
               </div>
             </div>
 
@@ -720,7 +904,7 @@ export default function AdminPage() {
                   className={`flex w-full items-center gap-3 rounded-2xl px-4 py-2.5 text-left text-xs font-extrabold transition ${
                     aktif
                       ? 'border-2 border-[#183626] bg-[#F7D02C] text-[#183626] shadow-[0_3px_0_#183626]'
-                      : 'border-2 border-transparent text-white/90 hover:bg-white/10 hover:text-white'
+                      : 'border-2 border-transparent text-[#183626]/85 hover:border-[#183626]/20 hover:bg-white/60 hover:text-[#183626]'
                   }`}
                 >
                   <SidebarIcon id={tab.id} />
@@ -733,20 +917,20 @@ export default function AdminPage() {
 
         {/* Tombol Bawah Sidebar */}
         <div
-          className={`mt-6 space-y-2 border-t border-white/20 pt-4 ${
+          className={`mt-6 space-y-2 border-t-2 border-[#183626]/15 pt-4 ${
             mobileMenuOpen ? 'block' : 'hidden'
           } md:block`}
         >
           <Link
             href="/"
             onClick={handleLogout}
-            className="block w-full rounded-full border-2 border-[#183626] bg-white px-4 py-2 text-center text-xs font-extrabold text-[#183626] transition hover:bg-slate-100"
+            className="block w-full rounded-full border-2 border-[#183626] bg-white px-4 py-2 text-center text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#183626] transition hover:bg-[#F7D02C]"
           >
             Lihat sisi pengguna
           </Link>
           <button
             onClick={handleLogout}
-            className="w-full rounded-full border-2 border-[#183626] bg-red-600 px-4 py-2 text-xs font-extrabold text-white transition hover:bg-red-700"
+            className="w-full rounded-full border-2 border-[#183626] bg-red-600 px-4 py-2 text-xs font-extrabold text-white shadow-[0_3px_0_#183626] transition hover:bg-red-700"
           >
             Keluar
           </button>

@@ -5,14 +5,83 @@ import Link from 'next/link';
 import {
   hitungSAW,
   format4Desimal,
-  VALID_FASILITAS,
-  VALID_KEAMANAN,
+  ambilDaftarItemKriteria,
+  VALID_FASILITAS as SAW_VALID_FASILITAS,
+  VALID_KEAMANAN as SAW_VALID_KEAMANAN,
 } from '@/lib/saw';
 import { supabase } from '@/lib/supabase';
 import IlustrasiKamar from '@/components/IlustrasiKamar';
 
 const DEFAULT_SKOR_USER = { C1: 5, C2: 4, C3: 3, C4: 4, C5: 4 };
 const ADMIN_WA_NUMBER = '6285849041099';
+const STORAGE_FASILITAS_KEY = 'pilihkost_daftar_fasilitas_v1';
+const STORAGE_ITEM_MAP_KEY = 'pilihkost_daftar_item_kriteria_v1';
+
+const SCENE_CANDIDATES = [
+  '/beranda-scene.jpg',
+  '/beranda-scene.jpeg',
+  '/beranda-scene.png',
+  '/beranda-scene.webp',
+];
+
+const FALLBACK_FASILITAS =
+  Array.isArray(SAW_VALID_FASILITAS) && SAW_VALID_FASILITAS.length > 0
+    ? [...new Set(SAW_VALID_FASILITAS)]
+    : [
+        'Kasur',
+        'Lemari',
+        'Meja',
+        'WiFi',
+        'KM dalam',
+        'AC',
+        'Dapur bersama',
+        'Parkir',
+      ];
+
+const FALLBACK_KEAMANAN =
+  Array.isArray(SAW_VALID_KEAMANAN) && SAW_VALID_KEAMANAN.length > 0
+    ? [...new Set(SAW_VALID_KEAMANAN)]
+    : ['Penjaga', 'CCTV', 'Gerbang', 'Jam malam'];
+
+function parseDaftarItem(raw) {
+  if (Array.isArray(raw)) {
+    const bersih = [...new Set(raw.map((item) => String(item || '').trim()).filter(Boolean))];
+    return bersih.length > 0 ? bersih : null;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const bersih = [...new Set(parsed.map((item) => String(item || '').trim()).filter(Boolean))];
+        return bersih.length > 0 ? bersih : null;
+      }
+    } catch {
+      const bersih = [
+        ...new Set(
+          raw
+            .split(',')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        ),
+      ];
+      return bersih.length > 0 ? bersih : null;
+    }
+  }
+  return null;
+}
+
+function parseJsonObject(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
 
 function formatRupiah(angka) {
   return `Rp${Number(angka || 0).toLocaleString('id-ID')}`;
@@ -30,41 +99,57 @@ function getFotoUtama(kost) {
   return daftar.length > 0 ? daftar[0] : null;
 }
 
-function getFasilitasValid(kost) {
-  if (!Array.isArray(kost?.checklist_fasilitas)) return [];
-  return [...new Set(kost.checklist_fasilitas)].filter((item) =>
-    VALID_FASILITAS.includes(item)
-  );
-}
-
-function getKeamananValid(kost) {
-  if (!Array.isArray(kost?.checklist_keamanan)) return [];
-  return [...new Set(kost.checklist_keamanan)].filter((item) =>
-    VALID_KEAMANAN.includes(item)
-  );
+function getValidMapsUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export default function SaranKostPage() {
   const [step, setStep] = useState('landing');
   const [alternatif, setAlternatif] = useState([]);
   const [kriteria, setKriteria] = useState([]);
+  const [localItemMap, setLocalItemMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [sceneIdx, setSceneIdx] = useState(0);
 
   const [tipeKost, setTipeKost] = useState('Putra/Campur');
   const [skorInput, setSkorInput] = useState(DEFAULT_SKOR_USER);
   const [selectedCompareIds, setSelectedCompareIds] = useState([]);
-
-  // State untuk menampilkan/menyembunyikan 3 tahap detail perhitungan SAW
   const [showDetailSaw, setShowDetailSaw] = useState(false);
 
-  // State untuk Lightbox Galeri Foto
   const [lightbox, setLightbox] = useState({
     open: false,
     namaKost: '',
     photos: [],
     index: 0,
   });
+
+  const sceneSrc = sceneIdx < SCENE_CANDIDATES.length ? SCENE_CANDIDATES[sceneIdx] : null;
+
+  useEffect(() => {
+    try {
+      const savedMapRaw = window.localStorage.getItem(STORAGE_ITEM_MAP_KEY);
+      const parsedMap = savedMapRaw ? JSON.parse(savedMapRaw) : {};
+      const savedFasRaw = window.localStorage.getItem(STORAGE_FASILITAS_KEY);
+      const parsedFas = parseDaftarItem(savedFasRaw);
+      if (parsedFas && !parsedMap.C4) {
+        parsedMap.C4 = parsedFas;
+      }
+      setLocalItemMap(parsedMap && typeof parsedMap === 'object' ? parsedMap : {});
+    } catch {
+      setLocalItemMap({});
+    }
+  }, []);
 
   useEffect(() => {
     async function fetchData() {
@@ -84,13 +169,37 @@ export default function SaranKostPage() {
         });
         setAlternatif(resAlt.data || []);
         setKriteria(sortedKrit);
+
+        // Sinkronkan cache lokal jika daftar_item tersedia dari database
+        try {
+          const nextLocalMap = { ...localItemMap };
+          let changed = false;
+          sortedKrit.forEach((k) => {
+            const kodeUpper = String(k.kode || '').trim().toUpperCase();
+            const dariDb =
+              parseDaftarItem(k.daftar_item) ||
+              (kodeUpper === 'C4' ? parseDaftarItem(k.daftar_fasilitas) : null);
+            if (dariDb && dariDb.length > 0) {
+              nextLocalMap[kodeUpper] = dariDb;
+              changed = true;
+              if (kodeUpper === 'C4') {
+                window.localStorage.setItem(STORAGE_FASILITAS_KEY, JSON.stringify(dariDb));
+              }
+            }
+          });
+          if (changed) {
+            setLocalItemMap(nextLocalMap);
+            window.localStorage.setItem(STORAGE_ITEM_MAP_KEY, JSON.stringify(nextLocalMap));
+          }
+        } catch {
+          // abaikan jika storage tidak tersedia
+        }
       }
       setLoading(false);
     }
     fetchData();
   }, []);
 
-  // Navigasi keyboard (Esc, Panah Kiri/Kanan) saat galeri foto terbuka
   useEffect(() => {
     if (!lightbox.open) return;
     const handleKeyDown = (e) => {
@@ -123,37 +232,101 @@ export default function SaranKostPage() {
     });
   };
 
-  // Daftar kriteria aktif yang disinkronkan langsung dengan database
-  // kode = kode asli DB (untuk ambil nilai), displayKode = selalu urut C1, C2, C3...
   const daftarKriteriaAktif = useMemo(() => {
-    if (Array.isArray(kriteria) && kriteria.length > 0) {
-      return kriteria.map((k, idx) => {
-        const kodeUpper = String(k.kode || '').toUpperCase();
-        const displayKode = `C${idx + 1}`;
-        const attrRaw = String(k.atribut || k.jenis || k.tipe || '').toLowerCase();
-        const isCost = attrRaw
-          ? attrRaw === 'cost'
-          : ['C1', 'C2'].includes(kodeUpper);
-        return {
-          ...k,
-          kode: kodeUpper,
-          displayKode,
-          namaTampil: k.nama || k.nama_kriteria || displayKode,
-          isCost,
-        };
-      });
-    }
-    return [
-      { kode: 'C1', displayKode: 'C1', namaTampil: 'Harga sewa per bulan', isCost: true, satuan: 'Rp' },
-      { kode: 'C2', displayKode: 'C2', namaTampil: 'Jarak ke kampus', isCost: true, satuan: 'meter' },
-      { kode: 'C3', displayKode: 'C3', namaTampil: 'Kebersihan Lingkungan', isCost: false, satuan: 'skor 1-5' },
-      { kode: 'C4', displayKode: 'C4', namaTampil: 'Fasilitas', isCost: false, satuan: 'skor 0-8' },
-      { kode: 'C5', displayKode: 'C5', namaTampil: 'Keamanan', isCost: false, satuan: 'skor 0-4' },
-    ];
-  }, [kriteria]);
+    const baseList =
+      Array.isArray(kriteria) && kriteria.length > 0
+        ? kriteria
+        : [
+            {
+              kode: 'C1',
+              nama: 'Harga sewa per bulan',
+              atribut: 'cost',
+              satuan: 'Rp',
+            },
+            {
+              kode: 'C2',
+              nama: 'Jarak ke kampus',
+              atribut: 'cost',
+              satuan: 'meter',
+            },
+            {
+              kode: 'C3',
+              nama: 'Kebersihan Lingkungan',
+              atribut: 'benefit',
+              satuan: 'skor 1-5',
+            },
+            {
+              kode: 'C4',
+              nama: 'Fasilitas',
+              atribut: 'benefit',
+              daftar_item: FALLBACK_FASILITAS,
+            },
+            {
+              kode: 'C5',
+              nama: 'Keamanan',
+              atribut: 'benefit',
+              daftar_item: FALLBACK_KEAMANAN,
+            },
+          ];
+
+    return baseList.map((k, idx) => {
+      const kodeUpper = String(k.kode || '').trim().toUpperCase();
+      const displayKode = `C${idx + 1}`;
+      const attrRaw = String(k.atribut || k.jenis || k.tipe || '').toLowerCase();
+      const isCost = attrRaw ? attrRaw === 'cost' : ['C1', 'C2'].includes(kodeUpper);
+
+      const dariDb =
+        parseDaftarItem(k.daftar_item) ||
+        (kodeUpper === 'C4' ? parseDaftarItem(k.daftar_fasilitas) : null);
+      const dariLocal =
+        Array.isArray(localItemMap[kodeUpper]) && localItemMap[kodeUpper].length > 0
+          ? localItemMap[kodeUpper]
+          : null;
+      const daftarItem = dariDb || dariLocal || ambilDaftarItemKriteria(k);
+
+      return {
+        ...k,
+        kode: kodeUpper,
+        displayKode,
+        namaTampil: k.nama || k.nama_kriteria || displayKode,
+        isCost,
+        daftar_item: daftarItem,
+        daftarItem,
+        satuan:
+          daftarItem && daftarItem.length > 0
+            ? `skor 0–${daftarItem.length}`
+            : k.satuan || '',
+      };
+    });
+  }, [kriteria, localItemMap]);
 
   const isKriteriaAktif = (kode) =>
     daftarKriteriaAktif.some((c) => c.kode === String(kode || '').toUpperCase());
+
+  const getItemAktifKost = (kost, crit) => {
+    if (!crit?.daftarItem || crit.daftarItem.length === 0) return [];
+    let rawList = [];
+    if (crit.kode === 'C4') {
+      rawList = Array.isArray(kost?.checklist_fasilitas) ? kost.checklist_fasilitas : [];
+    } else if (crit.kode === 'C5') {
+      rawList = Array.isArray(kost?.checklist_keamanan) ? kost.checklist_keamanan : [];
+    } else {
+      const itemMap = parseJsonObject(kost?.item_kriteria);
+      rawList = Array.isArray(itemMap[crit.kode]) ? itemMap[crit.kode] : [];
+    }
+
+    const lowerMaster = new Map(
+      crit.daftarItem.map((item) => [String(item).trim().toLowerCase(), item])
+    );
+    const hasil = [];
+    rawList.forEach((raw) => {
+      const matched = lowerMaster.get(String(raw || '').trim().toLowerCase());
+      if (matched && !hasil.includes(matched)) {
+        hasil.push(matched);
+      }
+    });
+    return hasil;
+  };
 
   const getDeskripsiKriteria = (crit) => {
     if (crit.kode === 'C1') return 'Makin murah makin penting';
@@ -166,13 +339,14 @@ export default function SaranKostPage() {
       : 'Makin tinggi nilainya makin penting';
   };
 
-  const formatNilaiKriteria = (kost, crit) => {
-    const val = Number(kost?.nilai?.[crit.kode] ?? 0);
+  const formatNilaiMentahKriteria = (kost, crit) => {
+    const val = Number(kost?.nilai_mentah?.[crit.kode] ?? 0);
     if (crit.kode === 'C1') return formatRupiah(val);
     if (crit.kode === 'C2') return `${val} m`;
     if (crit.kode === 'C3') return val.toFixed(1).replace('.', ',');
-    if (crit.kode === 'C4') return `${val}/8`;
-    if (crit.kode === 'C5') return `${val}/4`;
+    if (crit.daftarItem && crit.daftarItem.length > 0) {
+      return `${val}/${crit.daftarItem.length}`;
+    }
     return `${val}${crit.satuan ? ` ${crit.satuan}` : ''}`;
   };
 
@@ -211,7 +385,6 @@ export default function SaranKostPage() {
     [alternatif]
   );
 
-  // Sinkronkan tipeKost jika hasKostPutra berubah antara mode 2 tombol dan 3 tombol
   useEffect(() => {
     if (!hasKostPutra && (tipeKost === 'Putra' || tipeKost === 'Campur')) {
       setTipeKost('Putra/Campur');
@@ -220,7 +393,6 @@ export default function SaranKostPage() {
     }
   }, [hasKostPutra, tipeKost]);
 
-  // Filter ketat sesuai tipe kost yang dipilih
   const dataTersaring = useMemo(() => {
     const normalized = String(tipeKost || '').trim().toLowerCase();
     if (tipeKost === 'Putri' || normalized === 'putri') {
@@ -255,7 +427,6 @@ export default function SaranKostPage() {
     return hitungSAW(dataTersaring, daftarKriteriaAktif, bobotDesimal);
   }, [dataTersaring, daftarKriteriaAktif, bobotDesimal]);
 
-  // Uji bobot lain: kriteria pertama 40%, sisanya dibagi rata (total 100%)
   const hasilUjiBobot = useMemo(() => {
     if (daftarKriteriaAktif.length === 0) return [];
     const bobotSimulasi = {};
@@ -306,7 +477,7 @@ export default function SaranKostPage() {
 
   const makeAdminWhatsAppUrl = () => {
     const pesan =
-      'Halo Admin SaranKost, saya pemilik kost di sekitar Unika De La Salle Manado dan ingin mendaftarkan/memperbarui data kost saya ke sistem SaranKost.';
+      'Halo Admin SaranKost, saya ingin bertanya / mendaftarkan atau memperbarui data kost di sekitar Unika De La Salle Manado.';
     return `https://wa.me/${ADMIN_WA_NUMBER}?text=${encodeURIComponent(pesan)}`;
   };
 
@@ -315,8 +486,8 @@ export default function SaranKostPage() {
     const unggul = [];
 
     daftarKriteriaAktif.forEach((c) => {
-      const valJuara = Number(juara.nilai?.[c.kode] ?? 0);
-      const semuaNilai = semua.map((k) => Number(k.nilai?.[c.kode] ?? 0));
+      const valJuara = Number(juara.nilai_mentah?.[c.kode] ?? 0);
+      const semuaNilai = semua.map((k) => Number(k.nilai_mentah?.[c.kode] ?? 0));
 
       if (c.kode === 'C1') {
         const minHarga = Math.min(...semuaNilai.filter((v) => v > 0));
@@ -336,32 +507,31 @@ export default function SaranKostPage() {
             `${c.namaTampil.toLowerCase()} tertinggi (skor ${skorFormatted} dari 5)`
           );
         }
-      } else if (c.kode === 'C4') {
-        const maxFas = Math.max(...semuaNilai);
-        if (valJuara === maxFas && maxFas > 0) {
+      } else if (c.daftarItem && c.daftarItem.length > 0) {
+        const maxItem = Math.max(...semuaNilai);
+        if (valJuara === maxItem && maxItem > 0) {
+          const satuanLabel =
+            c.kode === 'C4'
+              ? 'fasilitas'
+              : c.kode === 'C5'
+              ? 'fitur keamanan'
+              : 'rincian';
           unggul.push(
-            `${c.namaTampil.toLowerCase()} paling lengkap (${maxFas} dari 8 fasilitas)`
-          );
-        }
-      } else if (c.kode === 'C5') {
-        const maxAman = Math.max(...semuaNilai);
-        if (valJuara === maxAman && maxAman > 0) {
-          unggul.push(
-            `${c.namaTampil.toLowerCase()} paling lengkap (${maxAman} dari 4 fitur keamanan)`
+            `${c.namaTampil.toLowerCase()} paling lengkap (${maxItem} dari ${c.daftarItem.length} ${satuanLabel})`
           );
         }
       } else if (c.isCost) {
         const positif = semuaNilai.filter((v) => v > 0);
         if (positif.length > 0 && valJuara === Math.min(...positif)) {
           unggul.push(
-            `${c.namaTampil.toLowerCase()} terendah (${formatNilaiKriteria(juara, c)})`
+            `${c.namaTampil.toLowerCase()} terendah (${formatNilaiMentahKriteria(juara, c)})`
           );
         }
       } else {
         const maxVal = Math.max(...semuaNilai);
         if (valJuara === maxVal && maxVal > 0) {
           unggul.push(
-            `${c.namaTampil.toLowerCase()} tertinggi (${formatNilaiKriteria(juara, c)})`
+            `${c.namaTampil.toLowerCase()} tertinggi (${formatNilaiMentahKriteria(juara, c)})`
           );
         }
       }
@@ -390,43 +560,308 @@ export default function SaranKostPage() {
     .map((id) => hasilRanking.find((k) => k.id === id))
     .filter(Boolean);
 
-  const kriteriaTambahan = daftarKriteriaAktif.filter(
-    (c) => !['C1', 'C2', 'C3', 'C4', 'C5'].includes(c.kode)
+  const kriteriaItemList = useMemo(
+    () => daftarKriteriaAktif.filter((c) => c.daftarItem && c.daftarItem.length > 0),
+    [daftarKriteriaAktif]
   );
 
+  const isLanding = step === 'landing';
+
   return (
-    <div className="min-h-screen bg-[#F6F6EE] text-[#183626] font-sans">
-      <div className="mx-auto max-w-6xl px-4 py-6 md:px-8 md:py-8">
-        <header className="flex items-center justify-between">
-          <button
-            onClick={() => setStep('landing')}
-            className="flex items-center gap-3 text-left focus:outline-none"
-          >
-            <img
-              src="/logo-sarankost.png"
-              alt="Logo SaranKost"
-              className="h-24 w-20 rounded-xl object-contain"
-            />
-            <span className="text-xl font-extrabold tracking-tight text-[#183626]">
-              SaranKost
-            </span>
-          </button>
+    <div
+      className={`min-h-screen font-sans text-[#183626] ${
+        isLanding ? 'bg-[#ECE4D3]' : 'bg-[#ECEFE3]'
+      }`}
+    >
+      {/* Animasi CSS murni — langsung aktif tanpa install paket tambahan */}
+      <style>{`
+        @keyframes dialogNaikTurun {
+          0%, 100% { transform: translateY(0px); }
+          50% { transform: translateY(-10px); }
+        }
+        @keyframes ilustrasiBernapas {
+          0%, 100% { transform: scale(1) translateY(0px); }
+          50% { transform: scale(1.015) translateY(-3px); }
+        }
+        @keyframes awanMelintas {
+          0%, 100% { transform: translateX(0px); opacity: 0.55; }
+          50% { transform: translateX(28px); opacity: 0.9; }
+        }
+        @keyframes bintangKelip {
+          0%, 100% { transform: scale(0.85) rotate(0deg); opacity: 0.45; }
+          50% { transform: scale(1.25) rotate(18deg); opacity: 1; }
+        }
+        @keyframes badgeGoyang {
+          0%, 100% { transform: rotate(3deg) translateY(0px); }
+          50% { transform: rotate(3deg) translateY(-5px); }
+        }
+        .anim-dialog-1 {
+          animation: dialogNaikTurun 2.8s ease-in-out infinite;
+        }
+        .anim-dialog-2 {
+          animation: dialogNaikTurun 3.2s ease-in-out 1.1s infinite;
+        }
+        .anim-ilustrasi-hidup {
+          transform-origin: bottom center;
+          animation: ilustrasiBernapas 4.8s ease-in-out infinite;
+        }
+        .anim-awan-1 {
+          animation: awanMelintas 10s ease-in-out infinite;
+        }
+        .anim-bintang {
+          animation: bintangKelip 2.6s ease-in-out infinite;
+        }
+        .anim-badge {
+          animation: badgeGoyang 3s ease-in-out infinite;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .anim-dialog-1,
+          .anim-dialog-2,
+          .anim-ilustrasi-hidup,
+          .anim-awan-1,
+          .anim-bintang,
+          .anim-badge {
+            animation: none !important;
+          }
+        }
+      `}</style>
 
-          {step === 'landing' ? (
-            <Link
-              href="/admin"
-              className="rounded-full border-2 border-[#183626] bg-white px-5 py-2 text-xs font-bold text-[#183626] hover:bg-[#183626] hover:text-white transition"
+      {isLanding ? (
+        <main className="w-full overflow-x-hidden bg-[#ECE4D3]">
+          {errorMsg && (
+            <div className="mx-auto max-w-6xl px-4 pt-4">
+              <div className="rounded-2xl border-2 border-red-600 bg-red-50 p-4 text-xs font-medium text-red-800">
+                Gagal memuat data Supabase: {errorMsg}
+              </div>
+            </div>
+          )}
+
+          {/* HERO FULL-BLEED: Langit menyambung halus ke ilustrasi & tanah krem tanpa kotak/garis potong */}
+          <section className="relative w-full bg-[#D4EDFA]">
+            {/* Header Asli di Atas Langit */}
+            <header className="relative z-30 mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pt-5 sm:px-8 sm:pt-6">
+              <button
+                type="button"
+                onClick={() => setStep('landing')}
+                className="flex items-center gap-2.5 text-left focus:outline-none"
+              >
+                <img
+                  src="/logo-sarankost.png"
+                  alt="Logo SaranKost"
+                  className="h-12 w-auto shrink-0 object-contain sm:h-14"
+                />
+                <span className="text-lg font-extrabold tracking-tight text-[#183626] sm:text-2xl">
+                  SaranKost
+                </span>
+              </button>
+
+              <Link
+                href="/admin"
+                className="shrink-0 rounded-full border-2 border-[#183626] bg-white px-4 py-1.5 text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#183626] transition hover:bg-[#183626] hover:text-white active:translate-y-[1px] sm:px-5 sm:py-2"
+              >
+                Masuk admin
+              </Link>
+            </header>
+
+            {/* Teks Hero + Tombol Mulai Cari Kost */}
+            <div className="relative z-20 mx-auto max-w-6xl px-4 pt-6 pb-4 sm:px-8 md:pointer-events-none md:absolute md:inset-x-0 md:top-20 md:pt-4 lg:top-24">
+              <div className="md:pointer-events-auto md:max-w-[44%]">
+                <h1 className="text-3xl font-extrabold leading-[1.1] tracking-tight text-[#183626] sm:text-4xl lg:text-[48px]">
+                  Cari kost sekitar De La Salle Manado, tanpa pusing.
+                </h1>
+                <p className="mt-3 max-w-sm text-sm leading-relaxed text-[#183626]/90 sm:text-base">
+                  Pilih apa yang paling penting buatmu, lalu lihat kos mana yang paling cocok dan kenapa.
+                </p>
+
+                <div className="mt-5">
+                  <button
+                    type="button"
+                    onClick={() => setStep('prioritas')}
+                    className="cursor-pointer rounded-full border-2 border-[#183626] bg-[#F7D02C] px-7 py-2.5 text-xs font-extrabold text-[#183626] shadow-[0_4px_0_#183626] transition hover:brightness-95 active:translate-y-[2px] active:shadow-[0_2px_0_#183626] sm:px-8 sm:py-3 sm:text-sm"
+                  >
+                    Mulai cari kost
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Kanvas Ilustrasi Polos 16:9 + Gerak Halus + Balon Dialog Naik-Turun */}
+            <div className="relative w-full overflow-hidden md:-mt-14 lg:-mt-16">
+              {sceneSrc ? (
+                <img
+                  src={sceneSrc}
+                  alt="Ilustrasi mahasiswa mencari kost sekitar Universitas Katolik De La Salle Manado"
+                  onError={() => setSceneIdx((prev) => prev + 1)}
+                  className="anim-ilustrasi-hidup block h-auto w-full select-none"
+                />
+              ) : (
+                <div className="flex h-64 items-center justify-center bg-[#D4EDFA]">
+                  <IlustrasiKamar className="h-44 w-72" />
+                </div>
+              )}
+
+              {/* Gradasi halus di pinggir atas (HP) & bawah agar menyatu 100% dengan latar #ECE4D3 */}
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-[#D4EDFA] to-transparent md:hidden" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-b from-transparent to-[#ECE4D3] sm:h-14" />
+
+              {/* Awan lembut & kilau bintang bergerak */}
+              <span
+                aria-hidden="true"
+                className="anim-awan-1 pointer-events-none absolute top-[14%] left-[44%] h-[3%] w-[7%] rounded-full bg-white/75 blur-[1px]"
+              />
+              <span
+                aria-hidden="true"
+                className="anim-bintang pointer-events-none absolute top-[18%] right-[20%] text-sm font-extrabold text-[#F7D02C] sm:text-lg"
+              >
+                ✦
+              </span>
+
+              {/* Balon Dialog 1 (Animasi Naik-Turun di Atas Mahasiswa Kiri) */}
+              <div className="anim-dialog-1 pointer-events-none absolute top-[35%] left-[34%] z-10 sm:top-[37%] sm:left-[38%]">
+                <div className="relative rounded-2xl border-2 border-[#183626] bg-white px-2.5 py-1 text-[9px] font-extrabold text-[#183626] shadow-[0_3px_0_#183626] sm:px-3.5 sm:py-1.5 sm:text-xs">
+                  Cari kost dekat kampus?
+                  <span
+                    aria-hidden="true"
+                    className="absolute -bottom-1.5 right-4 h-3 w-3 rotate-45 border-r-2 border-b-2 border-[#183626] bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Balon Dialog 2 (Animasi Naik-Turun Bergantian di Atas Mahasiswi Kanan) */}
+              <div className="anim-dialog-2 pointer-events-none absolute top-[25%] left-[57%] z-10 sm:top-[30%] sm:left-[58%]">
+                <div className="relative rounded-2xl border-2 border-[#183626] bg-[#FFFDF4] px-2.5 py-1 text-[9px] font-extrabold text-[#183626] shadow-[0_3px_0_#183626] sm:px-3.5 sm:py-1.5 sm:text-xs">
+                  Cek SaranKost aja!
+                  <span
+                    aria-hidden="true"
+                    className="absolute -bottom-1.5 left-5 h-3 w-3 rotate-45 border-r-2 border-b-2 border-[#183626] bg-[#FFFDF4]"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* BAGIAN BAWAH MENYATU LANGSUNG DI ATAS WARNA TANAH (#ECE4D3) */}
+          <section className="mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-8 sm:pt-6">
+            <h2 className="text-xl font-extrabold text-[#183626] sm:text-2xl">
+              Cara kerjanya
+            </h2>
+
+            <div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+              <div className="space-y-3.5 lg:col-span-7">
+                {[
+                  {
+                    no: '1',
+                    judul: 'Atur prioritas',
+                    desc: 'Pilih tipe kost, lalu beri skor 1–5 tiap kriteria.',
+                  },
+                  {
+                    no: '2',
+                    judul: 'Lihat peringkat',
+                    desc: 'Kos diurutkan sesuai prioritasmu, lengkap dengan alasannya.',
+                  },
+                  {
+                    no: '3',
+                    judul: 'Bandingkan',
+                    desc: 'Adu dua kos berdampingan.',
+                  },
+                ].map((card) => (
+                  <div
+                    key={card.no}
+                    className="flex items-center gap-4 rounded-2xl border-2 border-[#183626] bg-white px-5 py-4 shadow-[0_4px_0_#1B5E3A] transition hover:-translate-y-0.5"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-[#183626] bg-[#F7D02C] text-xs font-extrabold text-[#183626]">
+                      {card.no}
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-extrabold text-[#183626]">
+                        {card.judul}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[#4A5D52]">{card.desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="relative lg:col-span-5">
+                <span className="anim-badge absolute -top-3 right-4 z-10 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-3.5 py-0.5 text-xs font-extrabold text-[#183626]">
+                  Paling cocok
+                </span>
+                <div className="rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_5px_0_#1B5E3A]">
+                  <IlustrasiKamar className="h-32 w-full" />
+                  <p className="mt-3 text-xs font-extrabold text-[#183626]">Contoh hasil</p>
+                  <div className="mt-2.5 space-y-2.5">
+                    {[
+                      { nama: 'Kos C', skor: '0,880', lebar: '92%' },
+                      { nama: 'Kos A', skor: '0,872', lebar: '89%' },
+                      { nama: 'Kos B', skor: '0,730', lebar: '74%' },
+                      { nama: 'Kos D', skor: '0,690', lebar: '69%' },
+                    ].map((item) => (
+                      <div key={item.nama} className="flex items-center gap-2.5 text-xs">
+                        <span className="w-11 font-semibold text-[#4A5D52]">{item.nama}</span>
+                        <div className="flex-1">
+                          <div
+                            className="h-3.5 rounded-full bg-[#1B5E3A]"
+                            style={{ width: item.lebar }}
+                          />
+                        </div>
+                        <span className="w-11 text-right font-extrabold text-[#183626]">
+                          {item.skor}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer + Ajakan Pemilik Kost & Kontak Admin WA */}
+            <footer className="mt-8 flex flex-col items-center gap-3 text-center">
+              <div className="flex flex-col items-center gap-2.5 rounded-2xl border-2 border-[#183626] bg-white/80 px-5 py-4 shadow-[0_3px_0_#1B5E3A] sm:flex-row sm:gap-4 sm:text-left">
+                <p className="text-xs leading-relaxed text-[#183626]">
+                  <b>Anda pemilik kost di sekitar De La Salle?</b> Hubungi admin agar kost Anda bisa ditampilkan di SaranKost.
+                </p>
+                <a
+                  href={makeAdminWhatsAppUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center gap-2 rounded-full border-2 border-[#183626] bg-[#22C55E] px-5 py-2 text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#183626] transition hover:brightness-95 active:translate-y-[1px]"
+                >
+                  <span className="h-2 w-2 rounded-full bg-white" />
+                  Hubungi Admin via WhatsApp (+{ADMIN_WA_NUMBER})
+                </a>
+              </div>
+
+              <p className="text-[11px] text-[#5C6F64]">
+                Hasil adalah alat bantu, bukan keputusan mutlak. Pilihanmu disimpan tanpa nama untuk statistik. Angka di halaman ini data contoh.
+              </p>
+            </footer>
+          </section>
+        </main>
+      ) : (
+        <div className="mx-auto max-w-6xl px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
+          <header className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setStep('landing')}
+              className="flex items-center gap-2.5 text-left focus:outline-none"
             >
-              Masuk admin
-            </Link>
-          ) : step === 'hasil' ? (
-            <span className="rounded-full bg-[#F7D02C] px-3.5 py-1 text-xs font-bold text-[#183626]">
-              {loading ? 'Memuat data...' : `${dataTersaring.length} kost aktif`}
-            </span>
-          ) : null}
-        </header>
+              <img
+                src="/logo-sarankost.png"
+                alt="Logo SaranKost"
+                className="h-11 w-auto shrink-0 rounded-lg object-contain sm:h-12"
+              />
+              <span className="text-lg font-extrabold tracking-tight text-[#183626] sm:text-xl">
+                SaranKost
+              </span>
+            </button>
 
-        {step !== 'landing' && (
+            {step === 'hasil' && (
+              <span className="shrink-0 rounded-full bg-[#F7D02C] px-3.5 py-1 text-xs font-bold text-[#183626]">
+                {loading ? 'Memuat data...' : `${dataTersaring.length} kost aktif`}
+              </span>
+            )}
+          </header>
+
           <nav className="mt-5 flex flex-wrap items-center gap-2.5">
             {[
               { id: 'prioritas', label: '1. Prioritas' },
@@ -449,574 +884,394 @@ export default function SaranKostPage() {
               );
             })}
           </nav>
-        )}
 
-        {errorMsg && (
-          <div className="mt-6 rounded-2xl border-2 border-red-600 bg-red-50 p-4 text-xs font-medium text-red-800">
-            Gagal memuat data Supabase: {errorMsg}
-          </div>
-        )}
+          {errorMsg && (
+            <div className="mt-6 rounded-2xl border-2 border-red-600 bg-red-50 p-4 text-xs font-medium text-red-800">
+              Gagal memuat data Supabase: {errorMsg}
+            </div>
+          )}
 
-        {step === 'landing' && (
-          <div className="mt-10 md:mt-14">
-            <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <h1 className="text-4xl font-extrabold leading-[1.12] tracking-tight text-[#183626] sm:text-5xl md:text-[54px]">
-                  Cari kost sekitar De La Salle Manado, tanpa pusing.
-                </h1>
-                <p className="mt-5 max-w-lg text-base text-[#4A5D52] leading-relaxed">
-                  Pilih apa yang paling penting buatmu, lalu lihat kos mana yang paling cocok dan kenapa.
-                </p>
-                <button
-                  onClick={() => setStep('prioritas')}
-                  className="mt-7 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-7 py-3 text-sm font-extrabold text-[#183626] shadow-[0_3px_0_#1B5E3A] hover:translate-y-[1px] transition"
-                >
-                  Mulai cari kost
-                </button>
+          {step === 'prioritas' && (
+            <div className="mt-6 space-y-5">
+              <div className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A] md:flex-row md:items-center">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[#183626]">
+                    Kamu mencari kost untuk siapa?
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#4A5D52]">
+                    {hasKostPutra
+                      ? 'Putri hanya menampilkan kost khusus putri. Putra hanya menampilkan kost khusus putra. Campur hanya menampilkan kost campur.'
+                      : 'Putri hanya menampilkan kost khusus putri. Putra/Campur saat ini menampilkan kost campur karena kost khusus putra belum tersedia.'}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {(hasKostPutra
+                    ? ['Putri', 'Putra', 'Campur']
+                    : ['Putri', 'Putra/Campur']
+                  ).map((opsi) => (
+                    <button
+                      key={opsi}
+                      type="button"
+                      onClick={() => setTipeKost(opsi)}
+                      className={`rounded-full border-2 border-[#183626] px-5 py-1.5 text-xs font-bold transition ${
+                        tipeKost === opsi
+                          ? 'bg-[#F7D02C] text-[#183626]'
+                          : 'bg-white text-[#183626] hover:bg-slate-100'
+                      }`}
+                    >
+                      {opsi}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="lg:col-span-5 relative">
-                <span className="absolute -top-3.5 right-4 z-10 rotate-3 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-3.5 py-1 text-xs font-extrabold text-[#183626]">
-                  Paling cocok
-                </span>
-                <div className="rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_5px_0_#1B5E3A]">
-                  <IlustrasiKamar className="h-36 w-full" />
-                  <p className="mt-4 text-xs font-bold text-[#183626]">Contoh hasil</p>
-                  <div className="mt-2.5 space-y-2.5">
-                    {[
-                      { nama: 'Kos C', skor: '0,8750', lebar: '92%' },
-                      { nama: 'Kos A', skor: '0,7020', lebar: '76%' },
-                      { nama: 'Kos B', skor: '0,5850', lebar: '64%' },
-                      { nama: 'Kos D', skor: '0,5700', lebar: '61%' },
-                    ].map((item) => (
-                      <div key={item.nama} className="flex items-center gap-3 text-xs">
-                        <span className="w-12 font-semibold text-[#4A5D52]">{item.nama}</span>
-                        <div className="flex-1">
-                          <div
-                            className="h-3 rounded-full bg-[#1B5E3A]"
-                            style={{ width: item.lebar }}
-                          />
+              <div className="rounded-2xl border-2 border-[#183626] bg-[#DCEAD7] px-5 py-3 text-xs text-[#183626]">
+                <b>Seberapa penting kriteria berikut buatmu?</b> Pilih skor <b>1</b> (tidak penting) hingga <b>5</b> (sangat prioritas).
+              </div>
+
+              <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+                <div className="space-y-3.5 lg:col-span-8">
+                  {daftarKriteriaAktif.map((item) => {
+                    const nilaiSkor =
+                      skorInput[item.kode] ?? DEFAULT_SKOR_USER[item.kode] ?? 3;
+                    return (
+                      <div
+                        key={item.kode}
+                        className="flex flex-col justify-between gap-3 rounded-2xl border-2 border-[#183626] bg-white px-5 py-4 shadow-[0_4px_0_#1B5E3A] sm:flex-row sm:items-center"
+                      >
+                        <div>
+                          <h3 className="text-sm font-extrabold text-[#183626]">
+                            {item.namaTampil}
+                          </h3>
+                          <p className="text-xs text-[#4A5D52]">
+                            {getDeskripsiKriteria(item)}
+                          </p>
                         </div>
-                        <span className="w-12 text-right font-extrabold text-[#183626]">
-                          {item.skor}
+                        <div className="flex items-center gap-2">
+                          {[1, 2, 3, 4, 5].map((angka) => {
+                            const terpilih = nilaiSkor === angka;
+                            return (
+                              <button
+                                key={angka}
+                                onClick={() =>
+                                  setSkorInput((prev) => ({ ...prev, [item.kode]: angka }))
+                                }
+                                className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#183626] text-xs font-extrabold transition ${
+                                  terpilih
+                                    ? 'bg-[#F7D02C] text-[#183626]'
+                                    : 'bg-white text-[#183626] hover:bg-slate-100'
+                                }`}
+                              >
+                                {angka}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A] lg:col-span-4">
+                  <h3 className="text-sm font-extrabold text-[#183626]">Prioritas kamu</h3>
+                  <p className="text-xs text-[#4A5D52]">Persentase otomatis dibagi (total 100%)</p>
+                  <div className="mt-4 space-y-2.5 text-xs">
+                    {daftarKriteriaAktif.map((c) => (
+                      <div key={c.kode} className="flex justify-between gap-2">
+                        <span className="text-[#4A5D52]">{c.namaTampil}</span>
+                        <span className="font-extrabold text-[#183626]">
+                          {bobotPersen[c.kode] ?? 0}%
                         </span>
                       </div>
                     ))}
                   </div>
-                </div>
-              </div>
-            </div>
-
-            <section className="mt-12">
-              <h2 className="text-lg font-extrabold text-[#183626]">Cara kerjanya</h2>
-              <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-                {[
-                  {
-                    no: '1',
-                    judul: 'Atur prioritas',
-                    desc: 'Pilih tipe kost, lalu beri skor 1–5 tiap kriteria.',
-                  },
-                  {
-                    no: '2',
-                    judul: 'Lihat peringkat',
-                    desc: 'Kos diurutkan sesuai prioritasmu, lengkap dengan alasannya.',
-                  },
-                  {
-                    no: '3',
-                    judul: 'Bandingkan',
-                    desc: 'Adu dua kos berdampingan.',
-                  },
-                ].map((card) => (
-                  <div
-                    key={card.no}
-                    className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]"
-                  >
-                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#F7D02C] text-xs font-extrabold text-[#183626]">
-                      {card.no}
+                  <div className="mt-4">
+                    <span className="inline-block rounded-full bg-[#1B5E3A] px-3 py-1 text-[11px] font-bold text-white">
+                      Total 100%
                     </span>
-                    <h3 className="mt-3 text-sm font-extrabold text-[#183626]">{card.judul}</h3>
-                    <p className="mt-1 text-xs text-[#4A5D52] leading-relaxed">{card.desc}</p>
                   </div>
-                ))}
-              </div>
-            </section>
-
-            <section className="mt-12 rounded-3xl border-2 border-[#183626] bg-[#DCEAD7] p-6 shadow-[0_5px_0_#1B5E3A] md:p-7">
-              <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
-                <div className="max-w-xl">
-                  <span className="inline-block rounded-full border border-[#183626] bg-white px-3 py-0.5 text-[11px] font-extrabold text-[#183626]">
-                    Untuk Pemilik Kost
-                  </span>
-                  <h2 className="mt-2 text-lg font-extrabold text-[#183626]">
-                    Punya kost di sekitar Unika De La Salle Manado?
-                  </h2>
-                  <p className="mt-1 text-xs text-[#183626]/85 leading-relaxed">
-                    Daftarkan atau perbarui informasi kost Anda agar dapat masuk ke daftar alternatif penilaian SaranKost. Hubungi admin untuk verifikasi data dan fasilitas kost.
-                  </p>
-                </div>
-                <div className="shrink-0">
-                  <a
-                    href={makeAdminWhatsAppUrl()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-full border-2 border-[#183626] bg-[#22C55E] px-5 py-2.5 text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#183626] hover:brightness-95 transition"
-                  >
-                    <span className="h-2.5 w-2.5 rounded-full bg-white" />
-                    Hubungi Admin via WhatsApp
-                  </a>
                 </div>
               </div>
-            </section>
 
-            <footer className="mt-16 text-center text-[11px] text-[#5C6F64]">
-              Hasil adalah alat bantu, bukan keputusan mutlak. Pilihanmu disimpan tanpa nama untuk statistik.
-            </footer>
-          </div>
-        )}
-
-        {step === 'prioritas' && (
-          <div className="mt-6 space-y-5">
-            <div className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A] md:flex-row md:items-center">
-              <div>
-                <h2 className="text-sm font-extrabold text-[#183626]">
-                  Kamu mencari kost untuk siapa?
-                </h2>
-                <p className="mt-1 text-xs text-[#4A5D52] leading-relaxed">
-                  {hasKostPutra
-                    ? 'Putri hanya menampilkan kost khusus putri. Putra hanya menampilkan kost khusus putra. Campur hanya menampilkan kost campur.'
-                    : 'Putri hanya menampilkan kost khusus putri. Putra/Campur saat ini menampilkan kost campur karena kost khusus putra belum tersedia.'}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {(hasKostPutra
-                  ? ['Putri', 'Putra', 'Campur']
-                  : ['Putri', 'Putra/Campur']
-                ).map((opsi) => (
-                  <button
-                    key={opsi}
-                    type="button"
-                    onClick={() => setTipeKost(opsi)}
-                    className={`rounded-full border-2 border-[#183626] px-5 py-1.5 text-xs font-bold transition ${
-                      tipeKost === opsi
-                        ? 'bg-[#F7D02C] text-[#183626]'
-                        : 'bg-white text-[#183626] hover:bg-slate-100'
-                    }`}
-                  >
-                    {opsi}
-                  </button>
-                ))}
+              <div className="flex items-center justify-between pt-3">
+                <button
+                  onClick={() => setStep('landing')}
+                  className="rounded-full border-2 border-[#183626] bg-white px-6 py-2 text-xs font-bold text-[#183626] hover:bg-slate-100"
+                >
+                  Kembali
+                </button>
+                <button
+                  onClick={() => setStep('hasil')}
+                  className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-7 py-2.5 text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#1B5E3A]"
+                >
+                  Lihat hasil
+                </button>
               </div>
             </div>
+          )}
 
-            <div className="rounded-2xl border-2 border-[#183626] bg-[#DCEAD7] px-5 py-3 text-xs text-[#183626]">
-              <b>Seberapa penting kriteria berikut buatmu?</b> Pilih skor <b>1</b> (tidak penting) hingga <b>5</b> (sangat prioritas).
-            </div>
-
-            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-              <div className="space-y-3.5 lg:col-span-8">
-                {daftarKriteriaAktif.map((item) => {
-                  const nilaiSkor =
-                    skorInput[item.kode] ?? DEFAULT_SKOR_USER[item.kode] ?? 3;
-                  return (
-                    <div
-                      key={item.kode}
-                      className="flex flex-col justify-between gap-3 rounded-2xl border-2 border-[#183626] bg-white px-5 py-4 shadow-[0_4px_0_#1B5E3A] sm:flex-row sm:items-center"
-                    >
-                      <div>
-                        <h3 className="text-sm font-extrabold text-[#183626]">
-                          {item.namaTampil}
-                        </h3>
-                        <p className="text-xs text-[#4A5D52]">
-                          {getDeskripsiKriteria(item)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {[1, 2, 3, 4, 5].map((angka) => {
-                          const terpilih = nilaiSkor === angka;
-                          return (
-                            <button
-                              key={angka}
-                              onClick={() =>
-                                setSkorInput((prev) => ({ ...prev, [item.kode]: angka }))
-                              }
-                              className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#183626] text-xs font-extrabold transition ${
-                                terpilih
-                                  ? 'bg-[#F7D02C] text-[#183626]'
-                                  : 'bg-white text-[#183626] hover:bg-slate-100'
-                              }`}
-                            >
-                              {angka}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
+          {step === 'hasil' && (
+            <div className="mt-5 space-y-6">
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <span className="rounded-full bg-[#F7D02C] px-3.5 py-1 font-extrabold text-[#183626]">
+                  Tipe kost: {tipeKost}
+                </span>
+                <span className="text-[#4A5D52]">
+                  {hasilRanking.length} kost sesuai. Peringkat dihitung hanya dari kategori{' '}
+                  {tipeKost === 'Putra/Campur' && !hasKostPutra
+                    ? 'campur (kost khusus putra belum tersedia)'
+                    : tipeKost.toLowerCase()}
+                  .
+                </span>
               </div>
 
-              <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A] lg:col-span-4">
-                <h3 className="text-sm font-extrabold text-[#183626]">Prioritas kamu</h3>
-                <p className="text-xs text-[#4A5D52]">Persentase otomatis dibagi (total 100%)</p>
-                <div className="mt-4 space-y-2.5 text-xs">
-                  {daftarKriteriaAktif.map((c) => (
-                    <div key={c.kode} className="flex justify-between gap-2">
-                      <span className="text-[#4A5D52]">{c.namaTampil}</span>
-                      <span className="font-extrabold text-[#183626]">
-                        {bobotPersen[c.kode] ?? 0}%
+              {hasilRanking.length === 0 ? (
+                <div className="rounded-2xl border-2 border-[#183626] bg-white p-8 text-center text-sm font-medium text-[#4A5D52]">
+                  Belum ada data kost khusus <b>{tipeKost}</b>. Silakan ubah pilihan tipe kost di langkah <b>1. Prioritas</b>.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+                    <div className="relative rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_5px_0_#1B5E3A] lg:col-span-8">
+                      <span className="absolute -top-3.5 right-4 rotate-3 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-3.5 py-0.5 text-xs font-extrabold text-[#183626]">
+                        Paling cocok
                       </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-4">
-                  <span className="inline-block rounded-full bg-[#1B5E3A] px-3 py-1 text-[11px] font-bold text-white">
-                    Total 100%
-                  </span>
-                </div>
-              </div>
-            </div>
 
-            <div className="flex items-center justify-between pt-3">
-              <button
-                onClick={() => setStep('landing')}
-                className="rounded-full border-2 border-[#183626] bg-white px-6 py-2 text-xs font-bold text-[#183626] hover:bg-slate-100"
-              >
-                Kembali
-              </button>
-              <button
-                onClick={() => setStep('hasil')}
-                className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-7 py-2.5 text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#1B5E3A]"
-              >
-                Lihat hasil
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 'hasil' && (
-          <div className="mt-5 space-y-6">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
-              <span className="rounded-full bg-[#F7D02C] px-3.5 py-1 font-extrabold text-[#183626]">
-                Tipe kost: {tipeKost}
-              </span>
-              <span className="text-[#4A5D52]">
-                {hasilRanking.length} kost sesuai. Peringkat dihitung hanya dari kategori{' '}
-                {tipeKost === 'Putra/Campur' && !hasKostPutra
-                  ? 'campur (kost khusus putra belum tersedia)'
-                  : tipeKost.toLowerCase()}
-                .
-              </span>
-            </div>
-
-            {hasilRanking.length === 0 ? (
-              <div className="rounded-2xl border-2 border-[#183626] bg-white p-8 text-center text-sm font-medium text-[#4A5D52]">
-                Belum ada data kost khusus <b>{tipeKost}</b>. Silakan ubah pilihan tipe kost di langkah <b>1. Prioritas</b>.
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-                  <div className="relative rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_5px_0_#1B5E3A] lg:col-span-8">
-                    <span className="absolute -top-3.5 right-4 rotate-3 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-3.5 py-0.5 text-xs font-extrabold text-[#183626]">
-                      Paling cocok
-                    </span>
-
-                    <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
-                      <div className="md:col-span-4">
-                        {(() => {
-                          const daftarFotoJuara = getDaftarFoto(juara);
-                          const fotoUtamaJuara = daftarFotoJuara[0] || null;
-                          return fotoUtamaJuara ? (
-                            <div className="space-y-2">
-                              <button
-                                type="button"
-                                onClick={() => openLightbox(juara, 0)}
-                                className="group relative block w-full overflow-hidden rounded-xl border-2 border-[#1B5E3A] focus:outline-none"
-                                title="Klik untuk memperbesar & geser foto lainnya"
-                              >
-                                <img
-                                  src={fotoUtamaJuara}
-                                  alt={juara.nama_kost}
-                                  className="h-36 w-full object-cover transition duration-200 group-hover:scale-105"
-                                />
-                                <span className="absolute bottom-2 right-2 rounded-full bg-[#183626]/85 px-2.5 py-0.5 text-[10px] font-bold text-white">
-                                  {daftarFotoJuara.length > 1
-                                    ? `Lihat ${daftarFotoJuara.length} foto`
-                                    : 'Perbesar foto'}
-                                </span>
-                              </button>
-                            </div>
-                          ) : (
-                            <IlustrasiKamar className="h-36 w-full" />
-                          );
-                        })()}
-                      </div>
-
-                      <div className="md:col-span-8">
-                        <h2 className="text-2xl font-extrabold text-[#183626]">
-                          {juara.nama_kost} — {format4Desimal(juara.skor_akhir)}
-                        </h2>
-                        <p className="mt-1 text-xs text-[#4A5D52] leading-relaxed">
-                          {getAlasanJuara(juara, hasilRanking)}
-                        </p>
-
-                        <div className="mt-3 grid grid-cols-2 gap-y-1 text-xs">
-                          <span className="text-[#5C6F64]">Alamat</span>
-                          <span className="font-bold text-[#183626]">{juara.alamat}</span>
-
-                          <span className="text-[#5C6F64]">Tipe penghuni</span>
-                          <span className="font-bold text-[#183626]">{juara.jenis_kost}</span>
-
-                          <span className="text-[#5C6F64]">Harga</span>
-                          <span className="font-bold text-[#183626]">
-                            {formatRupiah(juara.harga_bulanan)} per bulan
-                          </span>
-
-                          <span className="text-[#5C6F64]">Jarak ke kampus</span>
-                          <span className="font-bold text-[#183626]">{juara.jarak_meter} m</span>
-
-                          {kriteriaTambahan.map((kt) => (
-                            <div key={kt.kode} className="contents">
-                              <span className="text-[#5C6F64]">{kt.namaTampil}</span>
-                              <span className="font-bold text-[#183626]">
-                                {formatNilaiKriteria(juara, kt)}
-                              </span>
-                            </div>
-                          ))}
+                      <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+                        <div className="md:col-span-4">
+                          {(() => {
+                            const daftarFotoJuara = getDaftarFoto(juara);
+                            const fotoUtamaJuara = daftarFotoJuara[0] || null;
+                            return fotoUtamaJuara ? (
+                              <div className="space-y-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openLightbox(juara, 0)}
+                                  className="group relative block w-full overflow-hidden rounded-xl border-2 border-[#1B5E3A] focus:outline-none"
+                                  title="Klik untuk memperbesar & geser foto lainnya"
+                                >
+                                  <img
+                                    src={fotoUtamaJuara}
+                                    alt={juara.nama_kost}
+                                    className="h-36 w-full object-cover transition duration-200 group-hover:scale-105"
+                                  />
+                                  <span className="absolute bottom-2 right-2 rounded-full bg-[#183626]/85 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                                    {daftarFotoJuara.length > 1
+                                      ? `Lihat ${daftarFotoJuara.length} foto`
+                                      : 'Perbesar foto'}
+                                  </span>
+                                </button>
+                              </div>
+                            ) : (
+                              <IlustrasiKamar className="h-36 w-full" />
+                            );
+                          })()}
                         </div>
 
-                        {isKriteriaAktif('C4') && (
-                          <div className="mt-3">
-                            <span className="block text-[11px] font-semibold text-[#5C6F64]">
-                              {daftarKriteriaAktif.find((c) => c.kode === 'C4')?.namaTampil ||
-                                'Fasilitas'}
+                        <div className="md:col-span-8">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <h2 className="text-xl font-extrabold text-[#183626]">
+                              {juara.nama_kost}
+                            </h2>
+                            <span className="text-sm font-extrabold text-[#1B5E3A]">
+                              Nilai akhir {format4Desimal(juara.skor_akhir)}
                             </span>
-                            <div className="mt-1 flex flex-wrap gap-1.5">
-                              {getFasilitasValid(juara).map((fas) => (
-                                <span
-                                  key={fas}
-                                  className="rounded-full bg-[#E1EFE6] px-2.5 py-0.5 text-[11px] font-bold text-[#183626]"
-                                >
-                                  {fas}
-                                </span>
-                              ))}
-                            </div>
                           </div>
-                        )}
+                          <p className="mt-1 text-xs font-semibold text-[#4A5D52]">
+                            {formatRupiah(juara.harga_bulanan)}/bulan · {juara.jarak_meter} m ke kampus ·{' '}
+                            {juara.alamat || 'Sekitar Unika De La Salle Manado'}
+                          </p>
+                          <p className="mt-2.5 text-xs leading-relaxed text-[#4A5D52]">
+                            {getAlasanJuara(juara, hasilRanking)}
+                          </p>
 
-                        {isKriteriaAktif('C5') && (
-                          <div className="mt-2.5">
-                            <span className="block text-[11px] font-semibold text-[#5C6F64]">
-                              {daftarKriteriaAktif.find((c) => c.kode === 'C5')?.namaTampil ||
-                                'Keamanan'}
-                            </span>
-                            <div className="mt-1 flex flex-wrap gap-1.5">
-                              {getKeamananValid(juara).map((amn) => (
-                                <span
-                                  key={amn}
-                                  className="rounded-full bg-[#E1EFE6] px-2.5 py-0.5 text-[11px] font-bold text-[#183626]"
-                                >
-                                  {amn}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
+                          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                            {getValidMapsUrl(juara.link_gmaps) ? (
+                              <a
+                                href={getValidMapsUrl(juara.link_gmaps)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-4 py-1.5 text-xs font-extrabold text-[#183626] transition hover:brightness-95"
+                              >
+                                <span>Buka di Google Maps</span>
+                                <span aria-hidden="true">↗</span>
+                              </a>
+                            ) : (
+                              <span className="inline-block rounded-full border border-slate-300 bg-slate-100 px-3.5 py-1 text-[11px] font-semibold text-slate-500">
+                                Link Google Maps belum tersedia
+                              </span>
+                            )}
 
-                        <div className="mt-4 flex flex-wrap items-center gap-3">
-                          {hasValidWhatsApp(juara) ? (
-                            <>
+                            {hasValidWhatsApp(juara) ? (
                               <a
                                 href={makeWhatsAppUrl(juara)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-2 rounded-full border-2 border-[#183626] bg-[#22C55E] px-4 py-1.5 text-xs font-extrabold text-[#183626] hover:brightness-95 transition"
+                                className="inline-flex items-center gap-2 rounded-full border-2 border-[#183626] bg-[#22C55E] px-4 py-1.5 text-xs font-extrabold text-[#183626] transition hover:brightness-95"
                               >
                                 <span className="h-2.5 w-2.5 rounded-full bg-white" />
-                                Hubungi pemilik via WhatsApp
+                                Hubungi via WhatsApp
                               </a>
-                              <span className="text-[11px] text-[#5C6F64]">
-                                Membuka WhatsApp dengan pesan yang sudah terisi.
+                            ) : (
+                              <span className="inline-block rounded-full border border-slate-300 bg-slate-100 px-3.5 py-1 text-[11px] font-semibold text-slate-500">
+                                Kontak WhatsApp belum tersedia
                               </span>
-                            </>
-                          ) : (
-                            <span className="rounded-full border border-[#183626]/40 bg-slate-100 px-3.5 py-1 text-[11px] font-semibold text-[#5C6F64]">
-                              Kontak WhatsApp pemilik belum tersedia
-                            </span>
-                          )}
+                            )}
+                          </div>
                         </div>
+                      </div>
+                    </div>
 
-                        <p className="mt-2.5 text-[10px] text-[#5C6F64]">
-                          Ketersediaan kamar dan harga bisa berubah. Konfirmasi ke pemilik sebelum memutuskan.
-                        </p>
+                    <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A] lg:col-span-4">
+                      <h3 className="text-sm font-extrabold text-[#183626]">Prioritas kamu</h3>
+                      <p className="text-xs text-[#4A5D52]">Dipakai untuk mengurutkan kos</p>
+                      <div className="mt-4 space-y-2.5 text-xs">
+                        {daftarKriteriaAktif.map((c) => (
+                          <div key={c.kode} className="flex justify-between gap-2">
+                            <span className="text-[#4A5D52]">{c.namaTampil}</span>
+                            <span className="font-extrabold text-[#183626]">
+                              {bobotPersen[c.kode] ?? 0}%
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   </div>
 
-                  <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A] lg:col-span-4">
-                    <h3 className="text-sm font-extrabold text-[#183626]">Prioritas kamu</h3>
-                    <p className="text-xs text-[#4A5D52]">Persentase otomatis dibagi (total 100%)</p>
-                    <div className="mt-4 space-y-2.5 text-xs">
-                      {daftarKriteriaAktif.map((c) => (
-                        <div key={c.kode} className="flex justify-between gap-2">
-                          <span className="text-[#4A5D52]">{c.namaTampil}</span>
-                          <span className="font-extrabold text-[#183626]">
-                            {bobotPersen[c.kode] ?? 0}%
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="mt-4">
-                      <span className="inline-block rounded-full bg-[#1B5E3A] px-3 py-1 text-[11px] font-bold text-white">
-                        Total 100%
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_5px_0_#1B5E3A]">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-extrabold text-[#183626]">Peringkat kos</h3>
-                      <p className="text-xs text-[#4A5D52]">
-                        Centang 2 kos untuk dibandingkan ({selectedCompareIds.length}/2 dipilih).
-                      </p>
-                    </div>
-                    {selectedCompareIds.length === 2 && (
-                      <button
-                        onClick={() => setStep('bandingkan')}
-                        className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-4 py-1 text-xs font-extrabold text-[#183626]"
-                      >
-                        Lihat Perbandingan →
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="mt-4 space-y-3">
-                    {hasilRanking.map((kost, idx) => {
-                      const dicentang = selectedCompareIds.includes(kost.id);
-                      const lebarBar = Math.max(15, Math.round(kost.skor_akhir * 100));
-                      const fotoKost = getFotoUtama(kost);
-                      const kriteriaBadge = daftarKriteriaAktif.filter(
-                        (c) => c.kode !== 'C1' && c.kode !== 'C2'
-                      );
-
-                      return (
-                        <div
-                          key={kost.id}
-                          className="flex flex-col justify-between gap-4 rounded-2xl border-2 border-[#183626] bg-white p-3.5 md:flex-row md:items-center"
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-base font-extrabold text-[#183626]">
+                          Urutan rekomendasi kost
+                        </h3>
+                        <p className="text-xs text-[#4A5D52]">
+                          Pilih maksimal 2 kost untuk dibandingkan berdampingan.
+                        </p>
+                      </div>
+                      {selectedCompareIds.length === 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setStep('bandingkan')}
+                          className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-4 py-1.5 text-xs font-extrabold text-[#183626]"
                         >
-                          <div className="flex items-center gap-3.5">
-                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1B5E3A] text-xs font-extrabold text-white">
-                              {idx + 1}
-                            </span>
-                            {fotoKost ? (
-                              <button
-                                type="button"
-                                onClick={() => openLightbox(kost, 0)}
-                                className="hidden shrink-0 overflow-hidden rounded-xl border border-[#183626] sm:block"
-                                title="Klik untuk memperbesar foto"
-                              >
-                                <img
-                                  src={fotoKost}
-                                  alt={kost.nama_kost}
-                                  className="h-12 w-20 object-cover transition hover:scale-105"
-                                />
-                              </button>
-                            ) : (
-                              <IlustrasiKamar className="hidden h-12 w-20 sm:block" />
-                            )}
-                            <div>
-                              <h4 className="text-sm font-extrabold text-[#183626]">
-                                {kost.nama_kost}
-                              </h4>
-                              <p className="text-[11px] text-[#4A5D52]">
-                                {formatRupiah(kost.harga_bulanan)}/bulan · {kost.jarak_meter} m ke kampus
-                              </p>
-                              <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] font-bold">
-                                <span className="rounded-full bg-[#F7D02C] px-2.5 py-0.5 text-[#183626]">
-                                  {kost.jenis_kost}
-                                </span>
-                                {kriteriaBadge.map((c) => (
-                                  <span
-                                    key={c.kode}
-                                    className="rounded-full bg-[#E1EFE6] px-2.5 py-0.5 text-[#183626]"
+                          Bandingkan 2 kost terpilih →
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      {hasilRanking.map((kost, idx) => {
+                        const fotoKost = getFotoUtama(kost);
+                        const terpilihBanding = selectedCompareIds.includes(kost.id);
+                        const mapsUrl = getValidMapsUrl(kost.link_gmaps);
+
+                        return (
+                          <div
+                            key={kost.id}
+                            className="rounded-2xl border-2 border-[#183626] bg-white p-4 shadow-[0_4px_0_#1B5E3A]"
+                          >
+                            <div className="flex gap-4">
+                              <div className="w-28 shrink-0">
+                                {fotoKost ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openLightbox(kost, 0)}
+                                    className="block w-full overflow-hidden rounded-xl border border-[#183626]"
                                   >
-                                    {c.namaTampil} {formatNilaiKriteria(kost, c)}
+                                    <img
+                                      src={fotoKost}
+                                      alt={kost.nama_kost}
+                                      className="h-24 w-full object-cover"
+                                    />
+                                  </button>
+                                ) : (
+                                  <IlustrasiKamar className="h-24 w-full" />
+                                )}
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <span className="inline-block rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
+                                      Peringkat #{idx + 1}
+                                    </span>
+                                    <h4 className="mt-1 truncate text-sm font-extrabold text-[#183626]">
+                                      {kost.nama_kost}
+                                    </h4>
+                                  </div>
+                                  <span className="shrink-0 text-xs font-extrabold text-[#1B5E3A]">
+                                    {format4Desimal(kost.skor_akhir)}
                                   </span>
-                                ))}
+                                </div>
+
+                                <p className="mt-1 text-xs font-semibold text-[#4A5D52]">
+                                  {formatRupiah(kost.harga_bulanan)}/bln · {kost.jarak_meter} m
+                                </p>
+                                <p className="mt-0.5 truncate text-[11px] text-[#5C6F64]">
+                                  {kost.alamat || 'Sekitar Unika De La Salle Manado'}
+                                </p>
+
+                                {kriteriaItemList.map((critItem) => {
+                                  const aktifItems = getItemAktifKost(kost, critItem);
+                                  if (aktifItems.length === 0) return null;
+                                  return (
+                                    <p
+                                      key={critItem.kode}
+                                      className="mt-1 text-[11px] text-[#4A5D52]"
+                                    >
+                                      <b>
+                                        {critItem.namaTampil} ({aktifItems.length}/
+                                        {critItem.daftarItem.length}):
+                                      </b>{' '}
+                                      {aktifItems.join(', ')}
+                                    </p>
+                                  );
+                                })}
                               </div>
                             </div>
-                          </div>
 
-                          <div className="flex flex-wrap items-center gap-3 md:justify-end">
-                            <div className="w-28 bg-slate-100 rounded-full h-2.5 overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-[#1B5E3A]"
-                                style={{ width: `${lebarBar}%` }}
-                              />
-                            </div>
-                            <span className="w-14 text-right text-xs font-extrabold text-[#183626]">
-                              {format4Desimal(kost.skor_akhir)}
-                            </span>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {mapsUrl ? (
+                                  <a
+                                    href={mapsUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-full border border-[#183626] bg-[#F7D02C] px-3 py-1 text-[11px] font-extrabold text-[#183626] transition hover:brightness-95"
+                                  >
+                                    <span>Google Maps</span>
+                                    <span aria-hidden="true">↗</span>
+                                  </a>
+                                ) : (
+                                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-500">
+                                    Belum ada link Maps
+                                  </span>
+                                )}
 
-                            <label className="flex cursor-pointer items-center gap-1.5 text-xs font-bold text-[#183626]">
-                              <input
-                                type="checkbox"
-                                checked={dicentang}
-                                onChange={() => toggleCompare(kost.id)}
-                                className="h-4 w-4 accent-[#1B5E3A]"
-                              />
-                              Bandingkan
-                            </label>
+                                {hasValidWhatsApp(kost) && (
+                                  <a
+                                    href={makeWhatsAppUrl(kost)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-full border border-[#183626] bg-[#22C55E] px-3 py-1 text-[11px] font-extrabold text-[#183626] transition hover:brightness-95"
+                                  >
+                                    WhatsApp
+                                  </a>
+                                )}
+                              </div>
 
-                            {hasValidWhatsApp(kost) ? (
-                              <a
-                                href={makeWhatsAppUrl(kost)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#183626] bg-[#22C55E] px-3.5 py-1 text-xs font-extrabold text-[#183626]"
+                              <button
+                                type="button"
+                                onClick={() => toggleCompare(kost.id)}
+                                className={`rounded-full border border-[#183626] px-3 py-1 text-[11px] font-bold transition ${
+                                  terpilihBanding
+                                    ? 'bg-[#183626] text-white'
+                                    : 'bg-white text-[#183626] hover:bg-slate-100'
+                                }`}
                               >
-                                <span className="h-2 w-2 rounded-full bg-white" />
-                                WhatsApp
-                              </a>
-                            ) : (
-                              <span className="rounded-full border border-slate-300 bg-slate-100 px-3 py-1 text-[11px] font-semibold text-slate-500">
-                                Belum ada WA
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                  <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-                    <h3 className="text-sm font-extrabold text-[#183626]">
-                      Kenapa {juara.nama_kost} menang?
-                    </h3>
-                    <p className="text-xs text-[#4A5D52]">Sumbangan tiap kriteria (bobot × nilai)</p>
-                    <div className="mt-4 space-y-2.5 text-xs">
-                      {daftarKriteriaAktif.map((c) => {
-                        const kontribusi =
-                          (juara.normalisasi?.[c.kode] ?? 0) * (bobotDesimal[c.kode] ?? 0);
-                        return (
-                          <div key={c.kode} className="flex items-center gap-3">
-                            <span className="w-28 truncate font-semibold text-[#183626]">
-                              {c.namaTampil}
-                            </span>
-                            <div className="flex-1">
-                              <div
-                                className="h-2.5 rounded-full bg-[#1B5E3A]"
-                                style={{
-                                  width: `${Math.min(100, Math.round(kontribusi * 320))}%`,
-                                }}
-                              />
+                                {terpilihBanding ? 'Terpilih banding' : 'Pilih banding'}
+                              </button>
                             </div>
-                            <span className="w-14 text-right font-extrabold text-[#183626]">
-                              {format4Desimal(kontribusi)}
-                            </span>
                           </div>
                         );
                       })}
@@ -1024,343 +1279,342 @@ export default function SaranKostPage() {
                   </div>
 
                   <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-                    <h3 className="text-sm font-extrabold text-[#183626]">Uji bobot lain</h3>
-                    <p className="text-xs text-[#4A5D52]">
-                      {daftarKriteriaAktif[0]?.namaTampil || 'Kriteria 1'} 40%, lainnya dibagi rata
-                    </p>
-                    <div className="mt-4 space-y-2.5 text-xs">
-                      {hasilUjiBobot.map((k) => (
-                        <div key={k.id} className="flex items-center gap-3">
-                          <span className="w-28 truncate font-semibold text-[#183626]">
-                            {k.nama_kost}
-                          </span>
-                          <div className="flex-1">
-                            <div
-                              className="h-2.5 rounded-full bg-[#1B5E3A]"
-                              style={{ width: `${Math.round(k.skor_akhir * 100)}%` }}
-                            />
-                          </div>
-                          <span className="w-14 text-right font-extrabold text-[#183626]">
-                            {format4Desimal(k.skor_akhir)}
-                          </span>
-                        </div>
-                      ))}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-[#183626]">
+                          Detail perhitungan SAW & uji bobot
+                        </h3>
+                        <p className="text-xs text-[#4A5D52]">
+                          Lihat data mentah, konversi skala kecocokan (1–5), normalisasi (R), dan pengujian bobot.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowDetailSaw((prev) => !prev)}
+                        className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-4 py-1.5 text-xs font-extrabold text-[#183626]"
+                      >
+                        {showDetailSaw ? 'Sembunyikan detail' : 'Tampilkan detail'}
+                      </button>
                     </div>
-                    {hasilUjiBobot[0] && (
-                      <p className="mt-3 text-[11px] text-[#4A5D52]">
-                        {hasilUjiBobot[0].id === juara.id
-                          ? `${juara.nama_kost} tetap peringkat 1 meski prioritas ${
-                              daftarKriteriaAktif[0]?.namaTampil.toLowerCase() || 'utama'
-                            } dinaikkan ke 40%.`
-                          : `Jika ${
-                              daftarKriteriaAktif[0]?.namaTampil.toLowerCase() || 'kriteria utama'
-                            } dinaikkan ke 40%, ${hasilUjiBobot[0].nama_kost} naik ke peringkat 1.`}
-                      </p>
+
+                    {showDetailSaw && (
+                      <div className="mt-4 space-y-5 border-t border-slate-200 pt-4 text-xs">
+                        <div>
+                          <h4 className="font-extrabold text-[#183626]">
+                            1. Data mentah alternatif
+                          </h4>
+                          <div className="mt-2 overflow-x-auto">
+                            <table className="w-full text-left">
+                              <thead>
+                                <tr className="border-b border-slate-200 text-[#183626]">
+                                  <th className="py-2 font-extrabold">Alternatif</th>
+                                  {daftarKriteriaAktif.map((c) => (
+                                    <th key={c.kode} className="py-2 font-extrabold">
+                                      {c.displayKode} ({c.namaTampil})
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
+                                {hasilRanking.map((kost) => (
+                                  <tr key={kost.id}>
+                                    <td className="py-2 font-bold text-[#183626]">
+                                      {kost.nama_kost}
+                                    </td>
+                                    {daftarKriteriaAktif.map((c) => (
+                                      <td key={c.kode} className="py-2">
+                                        {formatNilaiMentahKriteria(kost, c)}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+
+                        <div>
+                          <h4 className="font-extrabold text-[#183626]">
+                            2. Matriks keputusan / rating kecocokan (X) — skala 1–5
+                          </h4>
+                          <div className="mt-2 overflow-x-auto">
+                            <table className="w-full text-left">
+                              <thead>
+                                <tr className="border-b border-slate-200 text-[#183626]">
+                                  <th className="py-2 font-extrabold">Alternatif</th>
+                                  {daftarKriteriaAktif.map((c) => (
+                                    <th key={c.kode} className="py-2 font-extrabold">
+                                      {c.displayKode} ({c.isCost ? 'Cost' : 'Benefit'})
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
+                                {hasilRanking.map((kost) => (
+                                  <tr key={kost.id}>
+                                    <td className="py-2 font-bold text-[#183626]">
+                                      {kost.nama_kost}
+                                    </td>
+                                    {daftarKriteriaAktif.map((c) => (
+                                      <td key={c.kode} className="py-2 font-semibold">
+                                        {kost.nilai?.[c.kode] ?? 0}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+
+                        <div>
+                          <h4 className="font-extrabold text-[#183626]">
+                            3. Matriks ternormalisasi (R) & nilai akhir (V)
+                          </h4>
+                          <div className="mt-2 overflow-x-auto">
+                            <table className="w-full text-left">
+                              <thead>
+                                <tr className="border-b border-slate-200 text-[#183626]">
+                                  <th className="py-2 font-extrabold">Alternatif</th>
+                                  {daftarKriteriaAktif.map((c) => (
+                                    <th key={c.kode} className="py-2 font-extrabold">
+                                      R_{c.displayKode}
+                                    </th>
+                                  ))}
+                                  <th className="py-2 font-extrabold">Nilai V</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
+                                {hasilRanking.map((kost) => (
+                                  <tr key={kost.id}>
+                                    <td className="py-2 font-bold text-[#183626]">
+                                      {kost.nama_kost}
+                                    </td>
+                                    {daftarKriteriaAktif.map((c) => (
+                                      <td key={c.kode} className="py-2">
+                                        {format4Desimal(kost.normalisasi?.[c.kode] ?? 0)}
+                                      </td>
+                                    ))}
+                                    <td className="py-2 font-extrabold text-[#183626]">
+                                      {format4Desimal(kost.skor_akhir)}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+
+                        {hasilUjiBobot.length > 0 && (
+                          <div>
+                            <h4 className="font-extrabold text-[#183626]">
+                              4. Uji bobot alternatif (40% kriteria pertama, sisanya rata)
+                            </h4>
+                            <p className="mt-1 text-[#4A5D52]">
+                              Peringkat teratas pada skenario uji bobot ini:{' '}
+                              <b className="text-[#183626]">{hasilUjiBobot[0]?.nama_kost}</b> (
+                              {format4Desimal(hasilUjiBobot[0]?.skor_akhir)}).
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
-                </div>
 
-                {/* Transparansi Perhitungan SAW Lengkap */}
-                <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                    <div className="max-w-2xl">
-                      <h3 className="text-sm font-extrabold text-[#183626]">
-                        Bagaimana peringkat ini dihitung?
-                      </h3>
-                      <p className="mt-1 text-xs text-[#4A5D52] leading-relaxed">
-                        Rekomendasi di atas dihitung secara otomatis menggunakan metode{' '}
-                        <i>Simple Additive Weighting</i> (SAW) dari data awal hingga skor akhir berdasarkan prioritas yang kamu pilih. Jika ingin melihat rincian langkah perhitungannya, kamu bisa membuka tabel di bawah ini.
-                      </p>
-                    </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                     <button
                       type="button"
-                      onClick={() => setShowDetailSaw((prev) => !prev)}
-                      className="shrink-0 rounded-full border-2 border-[#183626] bg-[#F6F6EE] px-4 py-1.5 text-xs font-extrabold text-[#183626] hover:bg-[#F7D02C] transition"
+                      onClick={() => setStep('prioritas')}
+                      className="rounded-full border-2 border-[#183626] bg-white px-6 py-2 text-xs font-bold text-[#183626] hover:bg-slate-100"
                     >
-                      {showDetailSaw
-                        ? 'Sembunyikan detail perhitungan ▴'
-                        : 'Lihat detail perhitungan SAW ▾'}
+                      Ubah prioritas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStep('bandingkan')}
+                      className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-7 py-2.5 text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#1B5E3A]"
+                    >
+                      Bandingkan kost
                     </button>
                   </div>
+                </>
+              )}
+            </div>
+          )}
 
-                  {showDetailSaw && (
-                    <div className="mt-5 space-y-6 border-t border-slate-200 pt-5">
-                      {/* Tahap 1: Matriks Keputusan (X) */}
-                      <div className="overflow-x-auto">
-                        <h4 className="text-xs font-extrabold text-[#183626]">
-                          1. Matriks Keputusan (X) — Data Awal Tiap Kost
-                        </h4>
-                        <p className="mb-2 text-[11px] text-[#5C6F64]">
-                          Nilai mentah masing-masing kost sebelum dinormalisasi.
-                        </p>
-                        <table className="w-full text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-200 text-[#183626]">
-                              <th className="py-2 font-extrabold">Alternatif</th>
-                              {daftarKriteriaAktif.map((c) => (
-                                <th key={c.kode} className="py-2 font-extrabold">
-                                  {c.displayKode} {c.namaTampil} ({c.isCost ? 'Cost' : 'Benefit'})
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
-                            {hasilRanking.map((k) => (
-                              <tr key={k.id}>
-                                <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
-                                {daftarKriteriaAktif.map((c) => (
-                                  <td key={c.kode} className="py-2">
-                                    {formatNilaiKriteria(k, c)}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-
-                      {/* Tahap 2: Matriks Ternormalisasi (R) */}
-                      <div className="overflow-x-auto border-t border-slate-100 pt-4">
-                        <h4 className="text-xs font-extrabold text-[#183626]">
-                          2. Matriks Ternormalisasi (R) — Skala 0 sampai 1
-                        </h4>
-                        <p className="mb-2 text-[11px] text-[#5C6F64]">
-                          Rumus Cost: nilai terendah ÷ nilai kost. Rumus Benefit: nilai kost ÷ nilai tertinggi (4 desimal tanpa pembulatan).
-                        </p>
-                        <table className="w-full text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-200 text-[#183626]">
-                              <th className="py-2 font-extrabold">Alternatif</th>
-                              {daftarKriteriaAktif.map((c) => (
-                                <th key={c.kode} className="py-2 font-extrabold">
-                                  {c.displayKode} {c.namaTampil}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
-                            {hasilRanking.map((k) => (
-                              <tr key={k.id}>
-                                <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
-                                {daftarKriteriaAktif.map((c) => (
-                                  <td key={c.kode} className="py-2">
-                                    {format4Desimal(k.normalisasi?.[c.kode] ?? 0)}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-
-                      {/* Tahap 3: Perkalian Bobot & Hasil Akhir (V) */}
-                      <div className="overflow-x-auto border-t border-slate-100 pt-4">
-                        <h4 className="text-xs font-extrabold text-[#183626]">
-                          3. Perhitungan Skor Akhir (V) — Perkalian Bobot Prioritas × Nilai Normalisasi
-                        </h4>
-                        <p className="mb-2 text-[11px] text-[#5C6F64]">
-                          Setiap nilai R dikalikan bobot prioritasmu (
-                          {daftarKriteriaAktif
-                            .map((c) => `${c.displayKode}: ${bobotPersen[c.kode] ?? 0}%`)
-                            .join(', ')}
-                          ), lalu dijumlahkan menjadi Nilai Akhir (V).
-                        </p>
-                        <table className="w-full text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-200 text-[#183626]">
-                              <th className="py-2 font-extrabold">Alternatif</th>
-                              {daftarKriteriaAktif.map((c) => (
-                                <th key={c.kode} className="py-2 font-extrabold">
-                                  {c.displayKode} ({bobotPersen[c.kode] ?? 0}%)
-                                </th>
-                              ))}
-                              <th className="py-2 font-extrabold text-[#1B5E3A]">
-                                Skor Akhir (V)
-                              </th>
-                              <th className="py-2 font-extrabold">Peringkat</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
-                            {hasilRanking.map((k, idx) => (
-                              <tr key={k.id} className={idx === 0 ? 'bg-[#DCEAD7]/40' : ''}>
-                                <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
-                                {daftarKriteriaAktif.map((c) => (
-                                  <td key={c.kode} className="py-2">
-                                    {format4Desimal(
-                                      (k.normalisasi?.[c.kode] ?? 0) *
-                                        (bobotDesimal[c.kode] ?? 0)
-                                    )}
-                                  </td>
-                                ))}
-                                <td className="py-2 font-extrabold text-[#183626]">
-                                  {format4Desimal(k.skor_akhir)}
-                                </td>
-                                <td className="py-2 font-extrabold text-[#183626]">#{idx + 1}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
+          {step === 'bandingkan' && (
+            <div className="mt-6 space-y-6">
+              {comparePair.length < 2 ? (
+                <div className="rounded-2xl border-2 border-[#183626] bg-white p-8 text-center text-sm">
+                  Pilih 2 kost terlebih dahulu di halaman <b>2. Hasil</b> untuk dibandingkan.
                 </div>
-              </>
-            )}
-          </div>
-        )}
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                    {comparePair.map((kost) => {
+                      const rank = hasilRanking.findIndex((item) => item.id === kost.id) + 1;
+                      const fotoKost = getFotoUtama(kost);
+                      const mapsUrl = getValidMapsUrl(kost.link_gmaps);
+                      return (
+                        <div
+                          key={kost.id}
+                          className="rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_5px_0_#1B5E3A]"
+                        >
+                          {fotoKost ? (
+                            <button
+                              type="button"
+                              onClick={() => openLightbox(kost, 0)}
+                              className="group relative block w-full overflow-hidden rounded-xl border-2 border-[#1B5E3A]"
+                            >
+                              <img
+                                src={fotoKost}
+                                alt={kost.nama_kost}
+                                className="h-36 w-full object-cover transition group-hover:scale-105"
+                              />
+                            </button>
+                          ) : (
+                            <IlustrasiKamar className="h-36 w-full" />
+                          )}
+                          <h2 className="mt-4 text-xl font-extrabold text-[#183626]">
+                            {kost.nama_kost} — {format4Desimal(kost.skor_akhir)}
+                          </h2>
+                          <p className="mt-0.5 text-xs text-[#4A5D52]">
+                            Peringkat {rank} · {formatRupiah(kost.harga_bulanan)}/bulan
+                          </p>
 
-        {step === 'bandingkan' && (
-          <div className="mt-6 space-y-6">
-            {comparePair.length < 2 ? (
-              <div className="rounded-2xl border-2 border-[#183626] bg-white p-8 text-center text-sm">
-                Pilih 2 kost terlebih dahulu di halaman <b>2. Hasil</b> untuk dibandingkan.
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                  {comparePair.map((kost) => {
-                    const rank = hasilRanking.findIndex((item) => item.id === kost.id) + 1;
-                    const fotoKost = getFotoUtama(kost);
-                    return (
-                      <div
-                        key={kost.id}
-                        className="rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_5px_0_#1B5E3A]"
-                      >
-                        {fotoKost ? (
-                          <button
-                            type="button"
-                            onClick={() => openLightbox(kost, 0)}
-                            className="group relative block w-full overflow-hidden rounded-xl border-2 border-[#1B5E3A]"
-                          >
-                            <img
-                              src={fotoKost}
-                              alt={kost.nama_kost}
-                              className="h-36 w-full object-cover transition group-hover:scale-105"
-                            />
-                          </button>
-                        ) : (
-                          <IlustrasiKamar className="h-36 w-full" />
-                        )}
-                        <h2 className="mt-4 text-xl font-extrabold text-[#183626]">
-                          {kost.nama_kost} — {format4Desimal(kost.skor_akhir)}
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[#4A5D52]">
-                          Peringkat {rank} · {formatRupiah(kost.harga_bulanan)}/bulan
-                        </p>
-                        {hasValidWhatsApp(kost) ? (
-                          <a
-                            href={makeWhatsAppUrl(kost)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mt-4 inline-flex items-center gap-2 rounded-full border-2 border-[#183626] bg-[#22C55E] px-4 py-1.5 text-xs font-extrabold text-[#183626]"
-                          >
-                            <span className="h-2.5 w-2.5 rounded-full bg-white" />
-                            Hubungi via WhatsApp
-                          </a>
-                        ) : (
-                          <span className="mt-4 inline-block rounded-full border border-slate-300 bg-slate-100 px-3.5 py-1 text-[11px] font-semibold text-slate-500">
-                            Kontak WhatsApp belum tersedia
-                          </span>
-                        )}
-                      </div>
+                          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                            {mapsUrl ? (
+                              <a
+                                href={mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-4 py-1.5 text-xs font-extrabold text-[#183626]"
+                              >
+                                <span>Buka di Google Maps</span>
+                                <span aria-hidden="true">↗</span>
+                              </a>
+                            ) : (
+                              <span className="inline-block rounded-full border border-slate-300 bg-slate-100 px-3.5 py-1 text-[11px] font-semibold text-slate-500">
+                                Link Google Maps belum tersedia
+                              </span>
+                            )}
+
+                            {hasValidWhatsApp(kost) ? (
+                              <a
+                                href={makeWhatsAppUrl(kost)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-2 rounded-full border-2 border-[#183626] bg-[#22C55E] px-4 py-1.5 text-xs font-extrabold text-[#183626]"
+                              >
+                                <span className="h-2.5 w-2.5 rounded-full bg-white" />
+                                Hubungi via WhatsApp
+                              </a>
+                            ) : (
+                              <span className="inline-block rounded-full border border-slate-300 bg-slate-100 px-3.5 py-1 text-[11px] font-semibold text-slate-500">
+                                Kontak WhatsApp belum tersedia
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {(() => {
+                    const [k1, k2] = comparePair;
+                    const rows = daftarKriteriaAktif.map((c) => {
+                      const n1 = Number(k1.nilai_mentah?.[c.kode] ?? 0);
+                      const n2 = Number(k2.nilai_mentah?.[c.kode] ?? 0);
+                      let win = 'Seimbang';
+                      if (c.isCost) {
+                        if (n1 < n2) win = k1.nama_kost;
+                        else if (n2 < n1) win = k2.nama_kost;
+                      } else {
+                        if (n1 > n2) win = k1.nama_kost;
+                        else if (n2 > n1) win = k2.nama_kost;
+                      }
+                      return {
+                        kode: c.kode,
+                        label: c.namaTampil,
+                        v1: formatNilaiMentahKriteria(k1, c),
+                        v2: formatNilaiMentahKriteria(k2, c),
+                        win,
+                      };
+                    });
+
+                    const unggulK1 = rows.filter((r) => r.win === k1.nama_kost).length;
+                    const unggulK2 = rows.filter((r) => r.win === k2.nama_kost).length;
+                    const selisihHarga = Math.abs(
+                      Number(k1.harga_bulanan) - Number(k2.harga_bulanan)
                     );
-                  })}
-                </div>
+                    const lebihMurah =
+                      Number(k1.harga_bulanan) < Number(k2.harga_bulanan)
+                        ? k1.nama_kost
+                        : Number(k2.harga_bulanan) < Number(k1.harga_bulanan)
+                        ? k2.nama_kost
+                        : null;
 
-                {(() => {
-                  const [k1, k2] = comparePair;
-                  const rows = daftarKriteriaAktif.map((c) => {
-                    const n1 = Number(k1.nilai?.[c.kode] ?? 0);
-                    const n2 = Number(k2.nilai?.[c.kode] ?? 0);
-                    let win = 'Seimbang';
-                    if (c.isCost) {
-                      if (n1 < n2) win = k1.nama_kost;
-                      else if (n2 < n1) win = k2.nama_kost;
-                    } else {
-                      if (n1 > n2) win = k1.nama_kost;
-                      else if (n2 > n1) win = k2.nama_kost;
-                    }
-                    return {
-                      kode: c.kode,
-                      label: c.namaTampil,
-                      v1: formatNilaiKriteria(k1, c),
-                      v2: formatNilaiKriteria(k2, c),
-                      win,
-                    };
-                  });
-
-                  const unggulK1 = rows.filter((r) => r.win === k1.nama_kost).length;
-                  const unggulK2 = rows.filter((r) => r.win === k2.nama_kost).length;
-                  const selisihHarga = Math.abs(
-                    Number(k1.harga_bulanan) - Number(k2.harga_bulanan)
-                  );
-                  const lebihMurah =
-                    Number(k1.harga_bulanan) < Number(k2.harga_bulanan)
-                      ? k1.nama_kost
-                      : Number(k2.harga_bulanan) < Number(k1.harga_bulanan)
-                      ? k2.nama_kost
-                      : null;
-
-                  return (
-                    <>
-                      <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-                        <table className="w-full text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-200 text-[#183626]">
-                              <th className="py-2.5 font-extrabold">Kriteria</th>
-                              <th className="py-2.5 font-extrabold">{k1.nama_kost}</th>
-                              <th className="py-2.5 font-extrabold">{k2.nama_kost}</th>
-                              <th className="py-2.5 font-extrabold">Lebih baik</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
-                            {rows.map((r) => (
-                              <tr key={r.kode}>
-                                <td className="py-2.5">{r.label}</td>
-                                <td className="py-2.5">{r.v1}</td>
-                                <td className="py-2.5">{r.v2}</td>
-                                <td className="py-2.5 font-extrabold text-[#183626]">{r.win}</td>
+                    return (
+                      <>
+                        <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-[#183626]">
+                                <th className="py-2.5 font-extrabold">Kriteria</th>
+                                <th className="py-2.5 font-extrabold">{k1.nama_kost}</th>
+                                <th className="py-2.5 font-extrabold">{k2.nama_kost}</th>
+                                <th className="py-2.5 font-extrabold">Lebih baik</th>
                               </tr>
-                            ))}
-                            <tr className="font-extrabold text-[#183626]">
-                              <td className="py-2.5">Nilai akhir</td>
-                              <td className="py-2.5">{format4Desimal(k1.skor_akhir)}</td>
-                              <td className="py-2.5">{format4Desimal(k2.skor_akhir)}</td>
-                              <td className="py-2.5">
-                                {k1.skor_akhir >= k2.skor_akhir ? k1.nama_kost : k2.nama_kost}
-                              </td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
+                              {rows.map((r) => (
+                                <tr key={r.kode}>
+                                  <td className="py-2.5">{r.label}</td>
+                                  <td className="py-2.5">{r.v1}</td>
+                                  <td className="py-2.5">{r.v2}</td>
+                                  <td className="py-2.5 font-extrabold text-[#183626]">{r.win}</td>
+                                </tr>
+                              ))}
+                              <tr className="font-extrabold text-[#183626]">
+                                <td className="py-2.5">Nilai akhir</td>
+                                <td className="py-2.5">{format4Desimal(k1.skor_akhir)}</td>
+                                <td className="py-2.5">{format4Desimal(k2.skor_akhir)}</td>
+                                <td className="py-2.5">
+                                  {k1.skor_akhir >= k2.skor_akhir ? k1.nama_kost : k2.nama_kost}
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
 
-                      <div className="rounded-2xl border-2 border-[#183626] bg-[#DCEAD7] px-5 py-3.5 text-xs text-[#183626] shadow-[0_4px_0_#1B5E3A]">
-                        <b>Ringkasan:</b>{' '}
-                        {unggulK1 >= unggulK2
-                          ? `${k1.nama_kost} unggul di ${unggulK1} dari ${daftarKriteriaAktif.length} kriteria.`
-                          : `${k2.nama_kost} unggul di ${unggulK2} dari ${daftarKriteriaAktif.length} kriteria.`}{' '}
-                        {lebihMurah && selisihHarga > 0
-                          ? `${lebihMurah} lebih murah ${formatRupiah(selisihHarga)} per bulan. `
-                          : ''}
-                        Hasil ini alat bantu, bukan keputusan mutlak.
-                      </div>
-                    </>
-                  );
-                })()}
+                        <div className="rounded-2xl border-2 border-[#183626] bg-[#DCEAD7] px-5 py-3.5 text-xs text-[#183626] shadow-[0_4px_0_#1B5E3A]">
+                          <b>Ringkasan:</b>{' '}
+                          {unggulK1 >= unggulK2
+                            ? `${k1.nama_kost} unggul di ${unggulK1} dari ${daftarKriteriaAktif.length} kriteria.`
+                            : `${k2.nama_kost} unggul di ${unggulK2} dari ${daftarKriteriaAktif.length} kriteria.`}{' '}
+                          {lebihMurah && selisihHarga > 0
+                            ? `${lebihMurah} lebih murah ${formatRupiah(selisihHarga)} per bulan. `
+                            : ''}
+                          Hasil ini alat bantu, bukan keputusan mutlak.
+                        </div>
+                      </>
+                    );
+                  })()}
 
-                <div>
-                  <button
-                    onClick={() => setStep('prioritas')}
-                    className="rounded-full border-2 border-[#183626] bg-white px-6 py-2 text-xs font-bold text-[#183626] hover:bg-slate-100"
-                  >
-                    Ubah prioritas
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </div>
+                  <div>
+                    <button
+                      onClick={() => setStep('prioritas')}
+                      className="rounded-full border-2 border-[#183626] bg-white px-6 py-2 text-xs font-bold text-[#183626] hover:bg-slate-100"
+                    >
+                      Ubah prioritas
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Modal Lightbox Galeri Foto Kost */}
       {lightbox.open && (
@@ -1427,7 +1681,6 @@ export default function SaranKostPage() {
               )}
             </div>
 
-            {/* Thumbnail strip untuk pindah cepat antar foto */}
             {lightbox.photos.length > 1 && (
               <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
                 {lightbox.photos.map((src, idx) => (

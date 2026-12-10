@@ -1,7 +1,25 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
-import { hitungSAW, format4Desimal } from '@/lib/saw';
+import {
+  hitungSAW,
+  format4Desimal,
+  ambilDaftarItemKriteria,
+  VALID_FASILITAS,
+  VALID_KEAMANAN,
+} from '@/lib/saw';
+
+const STORAGE_FASILITAS_KEY = 'pilihkost_daftar_fasilitas_v1';
+const STORAGE_ITEM_MAP_KEY = 'pilihkost_daftar_item_kriteria_v1';
+
+// Bobot pengujian pada Jurnal Bab III.B.4 & Tabel 6
+const BOBOT_JURNAL_DEFAULT = {
+  C1: 30,
+  C2: 20,
+  C3: 15,
+  C4: 15,
+  C5: 20,
+};
 
 const BOBOT_KUESIONER_DEFAULT = {
   C1: 25,
@@ -19,6 +37,33 @@ const BOBOT_RATA_RATA_DEFAULT = {
   C5: 20,
 };
 
+function parseDaftarItem(raw) {
+  if (Array.isArray(raw)) {
+    const bersih = [...new Set(raw.map((item) => String(item || '').trim()).filter(Boolean))];
+    return bersih.length > 0 ? bersih : null;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const bersih = [...new Set(parsed.map((item) => String(item || '').trim()).filter(Boolean))];
+        return bersih.length > 0 ? bersih : null;
+      }
+    } catch {
+      const bersih = [
+        ...new Set(
+          raw
+            .split(',')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        ),
+      ];
+      return bersih.length > 0 ? bersih : null;
+    }
+  }
+  return null;
+}
+
 function formatRupiah(angka) {
   return `Rp${Number(angka || 0).toLocaleString('id-ID')}`;
 }
@@ -28,6 +73,9 @@ function hitungBobotPreset(listKriteria, jenisPreset) {
 
   const rawValues = listKriteria.map((k) => {
     const kode = String(k.kode || '').toUpperCase();
+    if (jenisPreset === 'jurnal') {
+      return BOBOT_JURNAL_DEFAULT[kode] ?? 15;
+    }
     if (jenisPreset === 'rata_rata') {
       return BOBOT_RATA_RATA_DEFAULT[kode] ?? (Number(k.bobot_default ?? k.bobot) || 20);
     }
@@ -59,13 +107,35 @@ function hitungBobotPreset(listKriteria, jenisPreset) {
 }
 
 export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
-  const [preset, setPreset] = useState('kuesioner');
+  const [mounted, setMounted] = useState(false);
+  const [kelompokFilter, setKelompokFilter] = useState('Putri');
+  const [preset, setPreset] = useState('jurnal');
+  const [localItemMap, setLocalItemMap] = useState({});
   const [bobotPersen, setBobotPersen] = useState(() =>
-    hitungBobotPreset(kriteria, 'kuesioner')
+    hitungBobotPreset(kriteria, 'jurnal')
   );
 
   useEffect(() => {
-    if (preset === 'kuesioner' || preset === 'rata_rata') {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    try {
+      const savedMapRaw = window.localStorage.getItem(STORAGE_ITEM_MAP_KEY);
+      const parsedMap = savedMapRaw ? JSON.parse(savedMapRaw) : {};
+      const savedFasRaw = window.localStorage.getItem(STORAGE_FASILITAS_KEY);
+      const parsedFas = parseDaftarItem(savedFasRaw);
+      if (parsedFas && !parsedMap.C4) {
+        parsedMap.C4 = parsedFas;
+      }
+      setLocalItemMap(parsedMap && typeof parsedMap === 'object' ? parsedMap : {});
+    } catch {
+      setLocalItemMap({});
+    }
+  }, [kriteria]);
+
+  useEffect(() => {
+    if (preset === 'jurnal' || preset === 'kuesioner' || preset === 'rata_rata') {
       setBobotPersen(hitungBobotPreset(kriteria, preset));
     } else {
       setBobotPersen((prev) => {
@@ -78,9 +148,39 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
     }
   }, [kriteria, preset]);
 
+  const kriteriaEnriched = useMemo(() => {
+    return (kriteria || []).map((c, idx) => {
+      const kodeUpper = String(c.kode || '').trim().toUpperCase();
+      const dariDb =
+        parseDaftarItem(c.daftar_item) ||
+        (kodeUpper === 'C4' ? parseDaftarItem(c.daftar_fasilitas) : null);
+      const dariLocal =
+        Array.isArray(localItemMap[kodeUpper]) && localItemMap[kodeUpper].length > 0
+          ? localItemMap[kodeUpper]
+          : null;
+      const daftarItem =
+        dariDb ||
+        dariLocal ||
+        ambilDaftarItemKriteria(c) ||
+        (kodeUpper === 'C4'
+          ? VALID_FASILITAS
+          : kodeUpper === 'C5'
+          ? VALID_KEAMANAN
+          : null);
+
+      return {
+        ...c,
+        kodeUpper,
+        displayKode: `C${idx + 1}`,
+        daftar_item: daftarItem,
+        daftarItem,
+      };
+    });
+  }, [kriteria, localItemMap]);
+
   const handlePreset = (jenis) => {
     setPreset(jenis);
-    if (jenis === 'kuesioner' || jenis === 'rata_rata') {
+    if (jenis === 'jurnal' || jenis === 'kuesioner' || jenis === 'rata_rata') {
       setBobotPersen(hitungBobotPreset(kriteria, jenis));
     }
   };
@@ -103,25 +203,82 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
     return obj;
   }, [kriteria, bobotPersen]);
 
-  const hasilSAW = useMemo(() => {
-    if (alternatif.length === 0 || kriteria.length === 0) return [];
-    return hitungSAW(alternatif, kriteria, bobotDesimal);
-  }, [alternatif, kriteria, bobotDesimal]);
+  const alternatifKelompok = useMemo(() => {
+    if (kelompokFilter === 'Putri') {
+      return alternatif.filter(
+        (k) => String(k.jenis_kost || '').trim().toLowerCase() === 'putri'
+      );
+    }
+    if (kelompokFilter === 'Putra/Campur') {
+      return alternatif.filter((k) =>
+        ['putra', 'campur'].includes(String(k.jenis_kost || '').trim().toLowerCase())
+      );
+    }
+    return alternatif;
+  }, [alternatif, kelompokFilter]);
 
-  const formatNilaiX = (kode, val) => {
-    const k = String(kode || '').toUpperCase();
-    const num = Number(val ?? 0);
+  const hasilSAW = useMemo(() => {
+    if (alternatifKelompok.length === 0 || kriteriaEnriched.length === 0) return [];
+    return hitungSAW(alternatifKelompok, kriteriaEnriched, bobotDesimal);
+  }, [alternatifKelompok, kriteriaEnriched, bobotDesimal]);
+
+  const formatInfoMentah = (crit, valMentah) => {
+    const k = crit.kodeUpper;
+    const num = Number(valMentah ?? 0);
     if (k === 'C1') return formatRupiah(num);
+    if (k === 'C2') return `${num} m`;
     if (k === 'C3') return num.toFixed(1).replace('.', ',');
-    return num;
+    if (crit.daftarItem && crit.daftarItem.length > 0) {
+      return `${num}/${crit.daftarItem.length}`;
+    }
+    return String(num);
   };
+
+  if (!mounted) {
+    return (
+      <div className="space-y-5">
+        <h1 className="text-2xl font-extrabold text-[#183626]">Simulasi SAW</h1>
+        <div className="rounded-2xl border-2 border-[#183626] bg-white px-5 py-4 text-xs text-[#4A5D52]">
+          Memuat simulasi SAW...
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
       <h1 className="text-2xl font-extrabold text-[#183626]">Simulasi SAW</h1>
 
       <div className="rounded-2xl border-2 border-[#183626] bg-white px-5 py-3.5 text-xs text-[#4A5D52]">
-        Simulasi untuk memeriksa perhitungan (4 angka di belakang koma tanpa pembulatan). Bukan rekomendasi untuk pengguna tertentu.
+        Simulasi perhitungan SAW (konversi skala 1–5, normalisasi 4 desimal tanpa pembulatan, serta pemisahan kelompok Putri dan Putra/Campur sesuai jurnal).
+      </div>
+
+      {/* Pemilih Kelompok Penghuni */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#183626] bg-white px-5 py-3.5 shadow-[0_4px_0_#1B5E3A]">
+        <div>
+          <h2 className="text-xs font-extrabold text-[#183626]">
+            Kelompok penghuni yang dihitung
+          </h2>
+          <p className="text-[11px] text-[#4A5D52]">
+            Pemisahan kelompok menjaga nilai acuan Min dan Max tidak saling memengaruhi.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {['Putri', 'Putra/Campur', 'Semua'].map((opsi) => (
+            <button
+              key={opsi}
+              type="button"
+              onClick={() => setKelompokFilter(opsi)}
+              className={`rounded-full border border-[#183626] px-4 py-1 text-xs font-extrabold transition ${
+                kelompokFilter === opsi
+                  ? 'bg-[#F7D02C] text-[#183626]'
+                  : 'bg-white text-[#183626] hover:bg-slate-100'
+              }`}
+            >
+              {opsi}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
@@ -131,6 +288,7 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
 
           <div className="mt-3 flex flex-wrap gap-2">
             {[
+              { id: 'jurnal', label: 'Jurnal (30/20/15/15/20)' },
               { id: 'kuesioner', label: 'Kuesioner' },
               { id: 'rata_rata', label: 'Rata-rata pengguna' },
               { id: 'kustom', label: 'Kustom' },
@@ -165,7 +323,7 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
                   max="100"
                   value={bobotPersen[item.kode] ?? 0}
                   onChange={(e) => handleSliderChange(item.kode, e.target.value)}
-                  className="mt-1.5 w-full accent-[#1B5E3A] cursor-pointer"
+                  className="mt-1.5 w-full cursor-pointer accent-[#1B5E3A]"
                 />
               </div>
             ))}
@@ -184,110 +342,123 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
 
         {/* Panel Kanan: 3 Tahap Perhitungan SAW */}
         <div className="space-y-5 lg:col-span-7">
-          {/* 1. Matriks Keputusan (X) */}
-          <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-            <h3 className="text-sm font-extrabold text-[#183626]">1. Matriks keputusan (X)</h3>
-            <table className="mt-3 w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[#183626]">
-                  <th className="py-2 font-extrabold">Alternatif</th>
-                  {kriteria.map((c, idx) => (
-                    <th
-                      key={c.id || c.kode}
-                      title={c.nama || c.nama_kriteria}
-                      className="py-2 font-extrabold"
-                    >
-                      C{idx + 1}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
-                {hasilSAW.map((k) => {
-                  const kodeUpperMap = k.nilai || {};
-                  return (
-                    <tr key={k.id}>
-                      <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
-                      {kriteria.map((c) => {
-                        const ku = String(c.kode || '').toUpperCase();
-                        return (
-                          <td key={c.id || c.kode} className="py-2">
-                            {formatNilaiX(ku, kodeUpperMap[ku])}
-                          </td>
-                        );
-                      })}
+          {hasilSAW.length === 0 ? (
+            <div className="rounded-2xl border-2 border-[#183626] bg-white p-6 text-center text-xs font-semibold text-[#4A5D52] shadow-[0_4px_0_#1B5E3A]">
+              Belum ada data alternatif pada kelompok <b>{kelompokFilter}</b>.
+            </div>
+          ) : (
+            <>
+              {/* 1. Matriks Keputusan (X) — Skala 1–5 */}
+              <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
+                <h3 className="text-sm font-extrabold text-[#183626]">
+                  1. Matriks keputusan (X) — rating kecocokan skala 1–5
+                </h3>
+                <p className="text-[11px] text-[#5C6F64]">
+                  Angka utama adalah rating skala 1–5 jurnal; teks kecil di bawahnya adalah data mentah.
+                </p>
+                <table className="mt-3 w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[#183626]">
+                      <th className="py-2 font-extrabold">Alternatif</th>
+                      {kriteriaEnriched.map((c) => (
+                        <th
+                          key={c.id || c.kode}
+                          title={c.nama || c.nama_kriteria}
+                          className="py-2 font-extrabold"
+                        >
+                          {c.displayKode}
+                        </th>
+                      ))}
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* 2. Normalisasi (R) */}
-          <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-            <h3 className="text-sm font-extrabold text-[#183626]">2. Normalisasi (R)</h3>
-            <p className="text-[11px] text-[#5C6F64]">
-              Benefit: x/max. Cost: min/x (4 desimal tanpa pembulatan).
-            </p>
-            <table className="mt-3 w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[#183626]">
-                  <th className="py-2 font-extrabold">Alternatif</th>
-                  {kriteria.map((c, idx) => (
-                    <th
-                      key={c.id || c.kode}
-                      title={c.nama || c.nama_kriteria}
-                      className="py-2 font-extrabold"
-                    >
-                      C{idx + 1}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
-                {hasilSAW.map((k) => (
-                  <tr key={k.id}>
-                    <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
-                    {kriteria.map((c) => {
-                      const ku = String(c.kode || '').toUpperCase();
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
+                    {hasilSAW.map((k) => {
+                      const skalaMap = k.nilai || {};
+                      const mentahMap = k.nilai_mentah || {};
                       return (
-                        <td key={c.id || c.kode} className="py-2">
-                          {format4Desimal(k.normalisasi?.[ku] ?? 0)}
-                        </td>
+                        <tr key={k.id}>
+                          <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
+                          {kriteriaEnriched.map((c) => (
+                            <td key={c.id || c.kode} className="py-2">
+                              <span className="font-extrabold text-[#183626]">
+                                {skalaMap[c.kodeUpper] ?? 0}
+                              </span>
+                              <span className="block text-[10px] text-[#5C6F64]">
+                                ({formatInfoMentah(c, mentahMap[c.kodeUpper])})
+                              </span>
+                            </td>
+                          ))}
+                        </tr>
                       );
                     })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  </tbody>
+                </table>
+              </div>
 
-          {/* 3. Skor Akhir dan Peringkat (V) */}
-          <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-            <h3 className="text-sm font-extrabold text-[#183626]">
-              3. Skor akhir dan peringkat (V)
-            </h3>
-            <table className="mt-3 w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[#183626]">
-                  <th className="py-2 font-extrabold">Peringkat</th>
-                  <th className="py-2 font-extrabold">Alternatif</th>
-                  <th className="py-2 font-extrabold">Skor Akhir (V)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
-                {hasilSAW.map((k, idx) => (
-                  <tr key={k.id}>
-                    <td className="py-2 font-extrabold text-[#183626]">#{idx + 1}</td>
-                    <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
-                    <td className="py-2 font-extrabold text-[#183626]">
-                      {format4Desimal(k.skor_akhir ?? 0)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              {/* 2. Normalisasi (R) */}
+              <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
+                <h3 className="text-sm font-extrabold text-[#183626]">2. Normalisasi (R)</h3>
+                <p className="text-[11px] text-[#5C6F64]">
+                  Benefit: x/max. Cost: min/x (4 desimal tanpa pembulatan).
+                </p>
+                <table className="mt-3 w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[#183626]">
+                      <th className="py-2 font-extrabold">Alternatif</th>
+                      {kriteriaEnriched.map((c) => (
+                        <th
+                          key={c.id || c.kode}
+                          title={c.nama || c.nama_kriteria}
+                          className="py-2 font-extrabold"
+                        >
+                          {c.displayKode}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
+                    {hasilSAW.map((k) => (
+                      <tr key={k.id}>
+                        <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
+                        {kriteriaEnriched.map((c) => (
+                          <td key={c.id || c.kode} className="py-2">
+                            {format4Desimal(k.normalisasi?.[c.kodeUpper] ?? 0)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 3. Skor Akhir dan Peringkat (V) */}
+              <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
+                <h3 className="text-sm font-extrabold text-[#183626]">
+                  3. Skor akhir dan peringkat (V) — {kelompokFilter}
+                </h3>
+                <table className="mt-3 w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[#183626]">
+                      <th className="py-2 font-extrabold">Peringkat</th>
+                      <th className="py-2 font-extrabold">Alternatif</th>
+                      <th className="py-2 font-extrabold">Skor Akhir (V)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
+                    {hasilSAW.map((k, idx) => (
+                      <tr key={k.id}>
+                        <td className="py-2 font-extrabold text-[#183626]">#{idx + 1}</td>
+                        <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
+                        <td className="py-2 font-extrabold text-[#183626]">
+                          {format4Desimal(k.skor_akhir ?? 0)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -1,87 +1,137 @@
 'use client';
 
-const VALID_FASILITAS = [
-  'Kasur',
-  'Lemari',
-  'Meja',
-  'WiFi',
-  'KM dalam',
-  'AC',
-  'Dapur bersama',
-  'Parkir',
-];
+import { useState, useEffect, useMemo } from 'react';
+import {
+  ambilDaftarItemKriteria,
+  ambilNilaiMentahAlternatif,
+  ambilNilaiAlternatif,
+  VALID_FASILITAS,
+  VALID_KEAMANAN,
+} from '@/lib/saw';
 
-const VALID_KEAMANAN = ['Penjaga', 'CCTV', 'Gerbang', 'Jam malam'];
+const STORAGE_FASILITAS_KEY = 'pilihkost_daftar_fasilitas_v1';
+const STORAGE_ITEM_MAP_KEY = 'pilihkost_daftar_item_kriteria_v1';
+
+function parseDaftarItem(raw) {
+  if (Array.isArray(raw)) {
+    const bersih = [...new Set(raw.map((item) => String(item || '').trim()).filter(Boolean))];
+    return bersih.length > 0 ? bersih : null;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const bersih = [...new Set(parsed.map((item) => String(item || '').trim()).filter(Boolean))];
+        return bersih.length > 0 ? bersih : null;
+      }
+    } catch {
+      const bersih = [
+        ...new Set(
+          raw
+            .split(',')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        ),
+      ];
+      return bersih.length > 0 ? bersih : null;
+    }
+  }
+  return null;
+}
 
 function formatRupiah(angka) {
   return `Rp${Number(angka || 0).toLocaleString('id-ID')}`;
 }
 
-function parseNilaiKriteria(raw) {
-  if (!raw) return {};
-  if (typeof raw === 'string') {
-    try {
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-  return typeof raw === 'object' ? raw : {};
-}
-
 export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
-  const getSkorC4 = (k) => {
-    const fasValid = Array.isArray(k.checklist_fasilitas)
-      ? [...new Set(k.checklist_fasilitas)].filter((item) => VALID_FASILITAS.includes(item))
-      : [];
-    return fasValid.length > 0
-      ? fasValid.length
-      : Math.min(8, Array.isArray(k.checklist_fasilitas) ? k.checklist_fasilitas.length : 0);
+  const [localItemMap, setLocalItemMap] = useState({});
+
+  useEffect(() => {
+    try {
+      const savedMapRaw = window.localStorage.getItem(STORAGE_ITEM_MAP_KEY);
+      const parsedMap = savedMapRaw ? JSON.parse(savedMapRaw) : {};
+      const savedFasRaw = window.localStorage.getItem(STORAGE_FASILITAS_KEY);
+      const parsedFas = parseDaftarItem(savedFasRaw);
+      if (parsedFas && !parsedMap.C4) {
+        parsedMap.C4 = parsedFas;
+      }
+      setLocalItemMap(parsedMap && typeof parsedMap === 'object' ? parsedMap : {});
+    } catch {
+      setLocalItemMap({});
+    }
+  }, [kriteria]);
+
+  const kriteriaEnriched = useMemo(() => {
+    return (kriteria || []).map((c, idx) => {
+      const kodeUpper = String(c.kode || '').trim().toUpperCase();
+      const dariDb =
+        parseDaftarItem(c.daftar_item) ||
+        (kodeUpper === 'C4' ? parseDaftarItem(c.daftar_fasilitas) : null);
+      const dariLocal =
+        Array.isArray(localItemMap[kodeUpper]) && localItemMap[kodeUpper].length > 0
+          ? localItemMap[kodeUpper]
+          : null;
+      const daftarItem =
+        dariDb ||
+        dariLocal ||
+        ambilDaftarItemKriteria(c) ||
+        (kodeUpper === 'C4'
+          ? VALID_FASILITAS
+          : kodeUpper === 'C5'
+          ? VALID_KEAMANAN
+          : null);
+
+      const attrRaw = String(c.atribut || c.jenis || c.tipe || '').toLowerCase();
+      const isCost = attrRaw ? attrRaw === 'cost' : ['C1', 'C2'].includes(kodeUpper);
+
+      return {
+        ...c,
+        kodeUpper,
+        displayKode: `C${idx + 1}`,
+        namaTampil: c.nama || c.nama_kriteria || `C${idx + 1}`,
+        isCost,
+        daftar_item: daftarItem,
+        daftarItem,
+        satuanTampil:
+          daftarItem && daftarItem.length > 0
+            ? `skor 0–${daftarItem.length}`
+            : c.satuan || '',
+      };
+    });
+  }, [kriteria, localItemMap]);
+
+  const formatTampilanMentah = (kost, crit) => {
+    const val = ambilNilaiMentahAlternatif(kost, crit.kodeUpper, crit);
+    if (crit.kodeUpper === 'C1') return formatRupiah(val);
+    if (crit.kodeUpper === 'C2') return `${val} m`;
+    if (crit.kodeUpper === 'C3') return Number(val).toFixed(1).replace('.', ',');
+    if (crit.daftarItem && crit.daftarItem.length > 0) {
+      return `${val} / ${crit.daftarItem.length}`;
+    }
+    return `${val} ${crit.satuanTampil || ''}`.trim();
   };
 
-  const getSkorC5 = (k) => {
-    const amanValid = Array.isArray(k.checklist_keamanan)
-      ? [...new Set(k.checklist_keamanan)].filter((item) => VALID_KEAMANAN.includes(item))
-      : [];
-    return amanValid.length > 0
-      ? amanValid.length
-      : Math.min(4, Array.isArray(k.checklist_keamanan) ? k.checklist_keamanan.length : 0);
-  };
+  // Hitung nilai acuan Min (Cost) dan Max (Benefit) dari Matriks Keputusan X (skala 1–5)
+  const acuanKolomX = useMemo(() => {
+    const map = {};
+    kriteriaEnriched.forEach((c) => {
+      const semuaX = alternatif.map((kost) =>
+        Number(ambilNilaiAlternatif(kost, c.kodeUpper, c) || 0)
+      );
+      if (c.isCost) {
+        const positif = semuaX.filter((v) => v > 0);
+        map[c.kodeUpper] = positif.length > 0 ? `Min = ${Math.min(...positif)}` : 'Min = 0';
+      } else {
+        map[c.kodeUpper] = semuaX.length > 0 ? `Max = ${Math.max(...semuaX)}` : 'Max = 0';
+      }
+    });
+    return map;
+  }, [alternatif, kriteriaEnriched]);
 
-  const getNilaiNumerik = (kost, kode) => {
-    const k = String(kode || '').toUpperCase();
-    if (k === 'C1') return Number(kost.harga_bulanan || 0);
-    if (k === 'C2') return Number(kost.jarak_meter || 0);
-    if (k === 'C3') return Number(kost.skor_kebersihan || 0);
-    if (k === 'C4') return getSkorC4(kost);
-    if (k === 'C5') return getSkorC5(kost);
-    const extra = parseNilaiKriteria(kost.nilai_kriteria);
-    return Number(extra?.[k] ?? extra?.[kode] ?? 0);
-  };
-
-  const formatTampilanSel = (kost, crit) => {
-    const k = String(crit.kode || '').toUpperCase();
-    const val = getNilaiNumerik(kost, k);
-    if (k === 'C1') return formatRupiah(val);
-    if (k === 'C2') return `${val} m`;
-    if (k === 'C3') return val.toFixed(1).replace('.', ',');
-    if (k === 'C4') return `${val} / 8`;
-    if (k === 'C5') return `${val} / 4`;
-    return `${val} ${crit.satuan || ''}`.trim();
-  };
-
-  const isKriteriaCost = (c) => {
-    const attrRaw = String(c.atribut || c.jenis || c.tipe || '').toLowerCase();
-    return attrRaw
-      ? attrRaw === 'cost'
-      : ['C1', 'C2'].includes(String(c.kode || '').toUpperCase());
-  };
-
-  const totalCells = alternatif.length * kriteria.length;
-  const costKriteria = kriteria.filter(isKriteriaCost);
+  const totalCells = alternatif.length * kriteriaEnriched.length;
+  const costKriteria = kriteriaEnriched.filter((c) => c.isCost);
   const adaNol = alternatif.some((kost) =>
-    costKriteria.some((c) => getNilaiNumerik(kost, c.kode) <= 0)
+    costKriteria.some((c) => ambilNilaiMentahAlternatif(kost, c.kodeUpper, c) <= 0)
   );
 
   return (
@@ -90,22 +140,33 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
         <div>
           <h1 className="text-2xl font-extrabold text-[#183626]">Matriks nilai</h1>
           <p className="text-xs text-[#4A5D52]">
-            Matriks keputusan awal (X) otomatis diambil dari data tab Alternatif.
+            Data mentah alternatif beserta hasil konversi ke rating kecocokan (skala 1–5) sesuai metode SAW pada jurnal.
           </p>
         </div>
       </div>
 
+      {/* Tabel 1: Data Mentah Alternatif */}
       <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
+        <div className="mb-3">
+          <h2 className="text-sm font-extrabold text-[#183626]">
+            1. Data mentah alternatif
+          </h2>
+          <p className="text-[11px] text-[#4A5D52]">
+            Nilai asli tiap kost sebelum dikonversi ke skala tingkat kepentingan 1–5.
+          </p>
+        </div>
+
         <table className="w-full text-left text-xs">
           <thead>
             <tr className="border-b border-slate-200 text-[#183626]">
               <th className="py-2.5 font-extrabold">Alternatif</th>
-              {kriteria.map((c, idx) => (
+              <th className="py-2.5 font-extrabold">Tipe</th>
+              {kriteriaEnriched.map((c) => (
                 <th key={c.id || c.kode} className="py-2.5 font-extrabold">
-                  C{idx + 1} {c.nama || c.nama_kriteria}
+                  {c.displayKode} {c.namaTampil}
                   <span className="block font-normal text-[#4A5D52]">
-                    {isKriteriaCost(c) ? 'Cost' : 'Benefit'}
-                    {c.satuan ? `, ${c.satuan}` : ''}
+                    {c.isCost ? 'Cost' : 'Benefit'}
+                    {c.satuanTampil ? `, ${c.satuanTampil}` : ''}
                   </span>
                 </th>
               ))}
@@ -115,9 +176,10 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
             {alternatif.map((kost) => (
               <tr key={kost.id}>
                 <td className="py-3 font-extrabold">{kost.nama_kost}</td>
-                {kriteria.map((c) => (
+                <td className="py-3 text-[#4A5D52]">{kost.jenis_kost || '-'}</td>
+                {kriteriaEnriched.map((c) => (
                   <td key={c.id || c.kode} className="py-3 font-semibold">
-                    {formatTampilanSel(kost, c)}
+                    {formatTampilanMentah(kost, c)}
                   </td>
                 ))}
               </tr>
@@ -126,10 +188,51 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
         </table>
       </div>
 
+      {/* Tabel 2: Matriks Keputusan (X) Skala 1–5 */}
+      <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
+        <div className="mb-3">
+          <h2 className="text-sm font-extrabold text-[#183626]">
+            2. Matriks keputusan / rating kecocokan (X) — skala 1–5
+          </h2>
+          <p className="text-[11px] text-[#4A5D52]">
+            Hasil konversi berdasarkan tabel nilai kepentingan (1 = terendah / termurah / terdekat, 5 = tertinggi / termahal / terjauh).
+          </p>
+        </div>
+
+        <table className="w-full text-left text-xs">
+          <thead>
+            <tr className="border-b border-slate-200 text-[#183626]">
+              <th className="py-2.5 font-extrabold">Alternatif</th>
+              {kriteriaEnriched.map((c) => (
+                <th key={c.id || c.kode} className="py-2.5 font-extrabold">
+                  {c.displayKode} ({c.isCost ? 'Cost' : 'Benefit'})
+                  <span className="block font-semibold text-[#1B5E3A]">
+                    {acuanKolomX[c.kodeUpper]}
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 text-[#183626]">
+            {alternatif.map((kost) => (
+              <tr key={kost.id}>
+                <td className="py-3 font-extrabold">{kost.nama_kost}</td>
+                {kriteriaEnriched.map((c) => (
+                  <td key={c.id || c.kode} className="py-3 font-bold">
+                    {ambilNilaiAlternatif(kost, c.kodeUpper, c)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Kartu Status */}
       <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
         <h3 className="text-sm font-extrabold text-[#183626]">Status</h3>
         <p className="mt-1 text-xs text-[#4A5D52]">
-          {alternatif.length} alternatif × {kriteria.length} kriteria (untuk mengubah nilai, gunakan tombol <b>Ubah</b> di tab <b>Alternatif</b>)
+          {alternatif.length} alternatif × {kriteriaEnriched.length} kriteria (untuk mengubah nilai, gunakan tombol <b>Ubah</b> di tab <b>Alternatif</b>)
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <span className="rounded-full bg-[#1B5E3A] px-3.5 py-1 text-[11px] font-bold text-white">

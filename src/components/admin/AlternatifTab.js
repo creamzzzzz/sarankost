@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import IlustrasiKamar from '@/components/IlustrasiKamar';
 
-const DAFTAR_FASILITAS = [
+const DEFAULT_FASILITAS = [
   'Kasur',
   'Lemari',
   'Meja',
@@ -15,10 +15,99 @@ const DAFTAR_FASILITAS = [
   'Parkir',
 ];
 
-const DAFTAR_KEAMANAN = ['Penjaga', 'CCTV', 'Gerbang', 'Jam malam'];
+const DEFAULT_KEAMANAN = ['Penjaga', 'CCTV', 'Gerbang', 'Jam malam'];
+
+const STORAGE_FASILITAS_KEY = 'pilihkost_daftar_fasilitas_v1';
+const STORAGE_ITEM_MAP_KEY = 'pilihkost_daftar_item_kriteria_v1';
+
+function parseDaftarItem(raw) {
+  if (Array.isArray(raw)) {
+    const bersih = [...new Set(raw.map((item) => String(item || '').trim()).filter(Boolean))];
+    return bersih.length > 0 ? bersih : null;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const bersih = [...new Set(parsed.map((item) => String(item || '').trim()).filter(Boolean))];
+        return bersih.length > 0 ? bersih : null;
+      }
+    } catch {
+      const bersih = [
+        ...new Set(
+          raw
+            .split(',')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        ),
+      ];
+      return bersih.length > 0 ? bersih : null;
+    }
+  }
+  return null;
+}
+
+function isKriteriaFasilitasBawaan(k) {
+  const kode = String(k?.kode || '').trim().toUpperCase();
+  const nama = String(k?.nama || k?.nama_kriteria || '');
+  return kode === 'C4' || /fasilitas/i.test(nama);
+}
+
+function isKriteriaKeamananBawaan(k) {
+  const kode = String(k?.kode || '').trim().toUpperCase();
+  const nama = String(k?.nama || k?.nama_kriteria || '');
+  return kode === 'C5' || /aman|keamanan/i.test(nama);
+}
+
+function ambilDaftarItemKriteria(k, localMap = {}) {
+  if (!k) return null;
+
+  const dariDbItem = parseDaftarItem(k.daftar_item);
+  if (dariDbItem) return dariDbItem;
+
+  if (isKriteriaFasilitasBawaan(k)) {
+    const dariDbFas = parseDaftarItem(k.daftar_fasilitas);
+    if (dariDbFas) return dariDbFas;
+  }
+
+  const kodeKey = String(k.kode || k.id || '').trim().toUpperCase();
+  if (kodeKey && Array.isArray(localMap[kodeKey]) && localMap[kodeKey].length > 0) {
+    return localMap[kodeKey];
+  }
+
+  if (isKriteriaFasilitasBawaan(k)) return DEFAULT_FASILITAS;
+  if (isKriteriaKeamananBawaan(k)) return DEFAULT_KEAMANAN;
+
+  return null;
+}
+
+function normalisasiPilihanAktif(selectedList, masterList) {
+  if (!Array.isArray(selectedList) || !Array.isArray(masterList)) return [];
+  const lowerMap = new Map(
+    masterList.map((item) => [String(item).trim().toLowerCase(), item])
+  );
+  const hasil = [];
+  selectedList.forEach((raw) => {
+    const matched = lowerMap.get(String(raw || '').trim().toLowerCase());
+    if (matched && !hasil.includes(matched)) {
+      hasil.push(matched);
+    }
+  });
+  return hasil;
+}
 
 function formatRupiah(angka) {
   return `Rp${Number(angka || 0).toLocaleString('id-ID')}`;
+}
+
+function normalisasiJenisKost(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'putri') return 'Putri';
+  if (val === 'putra') return 'Putra';
+  if (val === 'campur' || val === 'putra/campur' || val === 'putra / campur') {
+    return 'Campur';
+  }
+  return 'Putri';
 }
 
 function generateKodeBerikutnya(listAlternatif) {
@@ -30,17 +119,17 @@ function generateKodeBerikutnya(listAlternatif) {
   return `A${maxNum + 1}`;
 }
 
-function parseNilaiKriteria(raw) {
+function parseJsonObject(raw) {
   if (!raw) return {};
   if (typeof raw === 'string') {
     try {
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : {};
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
     } catch {
       return {};
     }
   }
-  return typeof raw === 'object' ? raw : {};
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
 }
 
 export default function AlternatifTab({ alternatif = [], kriteria = [], onRefresh }) {
@@ -49,6 +138,22 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [notif, setNotif] = useState('');
+  const [localItemMap, setLocalItemMap] = useState({});
+
+  useEffect(() => {
+    try {
+      const savedMapRaw = window.localStorage.getItem(STORAGE_ITEM_MAP_KEY);
+      const parsedMap = savedMapRaw ? JSON.parse(savedMapRaw) : {};
+      const savedFasRaw = window.localStorage.getItem(STORAGE_FASILITAS_KEY);
+      const parsedFas = parseDaftarItem(savedFasRaw);
+      if (parsedFas && !parsedMap.C4) {
+        parsedMap.C4 = parsedFas;
+      }
+      setLocalItemMap(parsedMap && typeof parsedMap === 'object' ? parsedMap : {});
+    } catch {
+      setLocalItemMap({});
+    }
+  }, [kriteria]);
 
   // Cek kriteria aktif dari database
   const hasKriteriaData = kriteria.length > 0;
@@ -73,8 +178,45 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
   const labelC4 = kritC4?.nama || kritC4?.nama_kriteria || 'Fasilitas';
   const labelC5 = kritC5?.nama || kritC5?.nama_kriteria || 'Keamanan';
 
-  const kriteriaTambahan = kriteria.filter(
-    (k) => !['C1', 'C2', 'C3', 'C4', 'C5'].includes(String(k.kode || '').toUpperCase())
+  // Daftar rincian dinamis C4 & C5
+  const daftarItemC4 = useMemo(() => {
+    if (!kritC4) return DEFAULT_FASILITAS;
+    return ambilDaftarItemKriteria(kritC4, localItemMap) || DEFAULT_FASILITAS;
+  }, [kritC4, localItemMap]);
+
+  const daftarItemC5 = useMemo(() => {
+    if (!kritC5) return DEFAULT_KEAMANAN;
+    return ambilDaftarItemKriteria(kritC5, localItemMap) || DEFAULT_KEAMANAN;
+  }, [kritC5, localItemMap]);
+
+  // Pisahkan kriteria tambahan (C6+) menjadi: berbasis angka vs berbasis daftar rincian
+  const kriteriaTambahan = useMemo(
+    () =>
+      kriteria.filter(
+        (k) => !['C1', 'C2', 'C3', 'C4', 'C5'].includes(String(k.kode || '').toUpperCase())
+      ),
+    [kriteria]
+  );
+
+  const kriteriaTambahanAngka = useMemo(
+    () =>
+      kriteriaTambahan.filter((k) => {
+        const items = ambilDaftarItemKriteria(k, localItemMap);
+        return !items || items.length === 0;
+      }),
+    [kriteriaTambahan, localItemMap]
+  );
+
+  const kriteriaTambahanItem = useMemo(
+    () =>
+      kriteriaTambahan
+        .map((k) => {
+          const items = ambilDaftarItemKriteria(k, localItemMap);
+          if (!items || items.length === 0) return null;
+          return { ...k, items };
+        })
+        .filter(Boolean),
+    [kriteriaTambahan, localItemMap]
   );
 
   // Form State
@@ -83,11 +225,13 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
   const [jarakMeter, setJarakMeter] = useState('');
   const [skorKebersihan, setSkorKebersihan] = useState('4.0');
   const [alamat, setAlamat] = useState('');
+  const [linkGmaps, setLinkGmaps] = useState('');
   const [tipePenghuni, setTipePenghuni] = useState('Putri');
   const [kontakWa, setKontakWa] = useState('');
   const [fasilitas, setFasilitas] = useState(['Kasur', 'Lemari', 'Meja', 'WiFi']);
   const [keamanan, setKeamanan] = useState(['Penjaga', 'Gerbang']);
   const [nilaiTambahan, setNilaiTambahan] = useState({});
+  const [itemTambahan, setItemTambahan] = useState({});
   const [fotoPreviews, setFotoPreviews] = useState([]);
 
   const resetForm = () => {
@@ -97,11 +241,15 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
     setJarakMeter('');
     setSkorKebersihan('4.0');
     setAlamat('');
+    setLinkGmaps('');
     setTipePenghuni('Putri');
     setKontakWa('');
-    setFasilitas(['Kasur', 'Lemari', 'Meja', 'WiFi']);
-    setKeamanan(['Penjaga', 'Gerbang']);
+    setFasilitas(
+      normalisasiPilihanAktif(['Kasur', 'Lemari', 'Meja', 'WiFi'], daftarItemC4)
+    );
+    setKeamanan(normalisasiPilihanAktif(['Penjaga', 'Gerbang'], daftarItemC5));
     setNilaiTambahan({});
+    setItemTambahan({});
     setFotoPreviews([]);
   };
 
@@ -124,11 +272,22 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
         : '4.0'
     );
     setAlamat(kost.alamat || '');
-    setTipePenghuni(kost.jenis_kost || 'Putri');
+    setLinkGmaps(kost.link_gmaps || '');
+    setTipePenghuni(normalisasiJenisKost(kost.jenis_kost));
     setKontakWa(kost.kontak_wa || '');
-    setFasilitas(Array.isArray(kost.checklist_fasilitas) ? kost.checklist_fasilitas : []);
-    setKeamanan(Array.isArray(kost.checklist_keamanan) ? kost.checklist_keamanan : []);
-    setNilaiTambahan(parseNilaiKriteria(kost.nilai_kriteria));
+    setFasilitas(normalisasiPilihanAktif(kost.checklist_fasilitas, daftarItemC4));
+    setKeamanan(normalisasiPilihanAktif(kost.checklist_keamanan, daftarItemC5));
+    setNilaiTambahan(parseJsonObject(kost.nilai_kriteria));
+
+    const parsedItemKrit = parseJsonObject(kost.item_kriteria);
+    const normalizedItemKrit = {};
+    kriteriaTambahanItem.forEach((kt) => {
+      const kodeUpper = String(kt.kode || '').toUpperCase();
+      const rawSelected = parsedItemKrit[kodeUpper] ?? parsedItemKrit[kt.kode] ?? [];
+      normalizedItemKrit[kodeUpper] = normalisasiPilihanAktif(rawSelected, kt.items);
+    });
+    setItemTambahan(normalizedItemKrit);
+
     setFotoPreviews(
       Array.isArray(kost.foto_urls)
         ? kost.foto_urls
@@ -148,6 +307,16 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
     } else {
       setList([...list, item]);
     }
+  };
+
+  const toggleItemTambahan = (kodeUpper, item) => {
+    setItemTambahan((prev) => {
+      const current = Array.isArray(prev[kodeUpper]) ? prev[kodeUpper] : [];
+      const next = current.includes(item)
+        ? current.filter((i) => i !== item)
+        : [...current, item];
+      return { ...prev, [kodeUpper]: next };
+    });
   };
 
   const compressImage = (file) =>
@@ -224,43 +393,91 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
     setSaving(true);
     setNotif('');
 
-    const basePayload = {
+    const fasilitasClean = normalisasiPilihanAktif(fasilitas, daftarItemC4);
+    const keamananClean = normalisasiPilihanAktif(keamanan, daftarItemC5);
+
+    // Sinkronkan skor numerik kriteria tambahan (angka maupun jumlah rincian yang dipilih)
+    const nilaiTambahanFinal = { ...nilaiTambahan };
+    const itemTambahanFinal = {};
+    kriteriaTambahanItem.forEach((kt) => {
+      const kodeUpper = String(kt.kode || '').toUpperCase();
+      const dipilih = normalisasiPilihanAktif(itemTambahan[kodeUpper], kt.items);
+      itemTambahanFinal[kodeUpper] = dipilih;
+      nilaiTambahanFinal[kodeUpper] = dipilih.length;
+    });
+
+    const corePayload = {
       nama_kost: namaKost.trim(),
       harga_bulanan: hargaFinal,
       jarak_meter: angkaJarak > 0 ? angkaJarak : 0,
       skor_kebersihan: Number(skorKebersihan) || 0,
       alamat: alamat.trim() || 'Sekitar Unika De La Salle Manado',
-      jenis_kost: tipePenghuni,
+      jenis_kost: normalisasiJenisKost(tipePenghuni),
       kontak_wa: kontakWa.trim(),
-      checklist_fasilitas: fasilitas,
-      checklist_keamanan: keamanan,
+      checklist_fasilitas: fasilitasClean,
+      checklist_keamanan: keamananClean,
       foto_urls: fotoPreviews,
     };
 
-    const payloadWithExtra =
-      kriteriaTambahan.length > 0
-        ? { ...basePayload, nilai_kriteria: nilaiTambahan }
-        : basePayload;
+    const gmapsClean = linkGmaps.trim() || null;
+    const fullPayload = {
+      ...corePayload,
+      link_gmaps: gmapsClean,
+      ...(kriteriaTambahan.length > 0 ? { nilai_kriteria: nilaiTambahanFinal } : {}),
+      ...(kriteriaTambahanItem.length > 0 ? { item_kriteria: itemTambahanFinal } : {}),
+    };
 
     let error;
     let missingExtraCol = false;
+    let missingItemCol = false;
+    let missingGmapsCol = false;
+
+    const kirimDenganFallback = async (mode, targetId = null, kodeBaru = null) => {
+      let res =
+        mode === 'update'
+          ? await supabase.from('alternatif').update(fullPayload).eq('id', targetId)
+          : await supabase.from('alternatif').insert([{ kode: kodeBaru, ...fullPayload }]);
+
+      if (res.error) {
+        const msg = String(res.error.message || '').toLowerCase();
+        const fallbackPayload = { ...corePayload };
+
+        if (msg.includes('nilai_kriteria')) {
+          missingExtraCol = true;
+        } else if (kriteriaTambahan.length > 0) {
+          fallbackPayload.nilai_kriteria = nilaiTambahanFinal;
+        }
+
+        if (msg.includes('item_kriteria')) {
+          missingItemCol = true;
+        } else if (kriteriaTambahanItem.length > 0) {
+          fallbackPayload.item_kriteria = itemTambahanFinal;
+        }
+
+        if (msg.includes('link_gmaps')) {
+          missingGmapsCol = true;
+        } else {
+          fallbackPayload.link_gmaps = gmapsClean;
+        }
+
+        if (missingExtraCol || missingItemCol || missingGmapsCol) {
+          res =
+            mode === 'update'
+              ? await supabase.from('alternatif').update(fallbackPayload).eq('id', targetId)
+              : await supabase
+                  .from('alternatif')
+                  .insert([{ kode: kodeBaru, ...fallbackPayload }]);
+        }
+      }
+      return res;
+    };
 
     if (editingId) {
-      let res = await supabase.from('alternatif').update(payloadWithExtra).eq('id', editingId);
-      if (res.error && res.error.message?.toLowerCase().includes('nilai_kriteria')) {
-        missingExtraCol = true;
-        res = await supabase.from('alternatif').update(basePayload).eq('id', editingId);
-      }
+      const res = await kirimDenganFallback('update', editingId);
       error = res.error;
     } else {
       const kodeBaru = generateKodeBerikutnya(alternatif);
-      let res = await supabase
-        .from('alternatif')
-        .insert([{ kode: kodeBaru, ...payloadWithExtra }]);
-      if (res.error && res.error.message?.toLowerCase().includes('nilai_kriteria')) {
-        missingExtraCol = true;
-        res = await supabase.from('alternatif').insert([{ kode: kodeBaru, ...basePayload }]);
-      }
+      const res = await kirimDenganFallback('insert', null, kodeBaru);
       error = res.error;
     }
 
@@ -271,10 +488,25 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
       const pesanUtama = editingId
         ? 'Data kost dan foto berhasil diperbarui!'
         : 'Alternatif kost baru dan foto berhasil ditambahkan!';
-      const pesanKolom = missingExtraCol
-        ? ' (Catatan: tambahkan kolom nilai_kriteria tipe jsonb di tabel alternatif Supabase agar nilai kriteria baru tersimpan permanen.)'
-        : '';
-      setNotif(pesanUtama + pesanKolom);
+      const catatan = [];
+      if (missingItemCol) {
+        catatan.push(
+          'jalankan SQL Langkah 1 untuk menambah kolom item_kriteria tipe jsonb di tabel alternatif Supabase'
+        );
+      }
+      if (missingExtraCol) {
+        catatan.push(
+          'tambahkan kolom nilai_kriteria tipe jsonb di tabel alternatif Supabase agar nilai kriteria baru tersimpan permanen'
+        );
+      }
+      if (missingGmapsCol) {
+        catatan.push(
+          'pastikan kolom link_gmaps tipe text sudah ada di tabel alternatif Supabase'
+        );
+      }
+      const pesanTambahan =
+        catatan.length > 0 ? ` (Catatan: ${catatan.join('; ')}.)` : '';
+      setNotif(pesanUtama + pesanTambahan);
       resetForm();
       onRefresh();
     }
@@ -295,6 +527,8 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
       onRefresh();
     }
   };
+
+  const hasChecklistSection = showC4 || showC5 || kriteriaTambahanItem.length > 0;
 
   return (
     <div className="space-y-5">
@@ -333,7 +567,17 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                 Array.isArray(kost.foto_urls) && kost.foto_urls.length > 0
                   ? kost.foto_urls[0]
                   : kost.foto_url;
-              const extraMap = parseNilaiKriteria(kost.nilai_kriteria);
+              const extraMap = parseJsonObject(kost.nilai_kriteria);
+              const itemMap = parseJsonObject(kost.item_kriteria);
+              const skorC4 = normalisasiPilihanAktif(
+                kost.checklist_fasilitas,
+                daftarItemC4
+              ).length;
+              const skorC5 = normalisasiPilihanAktif(
+                kost.checklist_keamanan,
+                daftarItemC5
+              ).length;
+
               return (
                 <tr
                   key={kost.id}
@@ -358,16 +602,35 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                       {Number(kost.skor_kebersihan || 0).toFixed(1).replace('.', ',')}
                     </td>
                   )}
-                  {showC4 && <td className="py-2.5">{kost.checklist_fasilitas?.length || 0}/8</td>}
-                  {showC5 && <td className="py-2.5">{kost.checklist_keamanan?.length || 0}/4</td>}
-                  {kriteriaTambahan.map((kt) => (
-                    <td key={kt.kode} className="py-2.5">
-                      {extraMap?.[String(kt.kode).toUpperCase()] ??
-                        extraMap?.[kt.kode] ??
-                        '-'}
+                  {showC4 && (
+                    <td className="py-2.5">
+                      {skorC4}/{daftarItemC4.length}
                     </td>
-                  ))}
-                  <td className="py-2.5">{kost.jenis_kost}</td>
+                  )}
+                  {showC5 && (
+                    <td className="py-2.5">
+                      {skorC5}/{daftarItemC5.length}
+                    </td>
+                  )}
+                  {kriteriaTambahan.map((kt) => {
+                    const kodeUpper = String(kt.kode || '').toUpperCase();
+                    const itemsKt = ambilDaftarItemKriteria(kt, localItemMap);
+                    if (itemsKt && itemsKt.length > 0) {
+                      const rawSelected = itemMap[kodeUpper] ?? itemMap[kt.kode] ?? [];
+                      const skorKt = normalisasiPilihanAktif(rawSelected, itemsKt).length;
+                      return (
+                        <td key={kt.kode} className="py-2.5">
+                          {skorKt}/{itemsKt.length}
+                        </td>
+                      );
+                    }
+                    return (
+                      <td key={kt.kode} className="py-2.5">
+                        {extraMap?.[kodeUpper] ?? extraMap?.[kt.kode] ?? '-'}
+                      </td>
+                    );
+                  })}
+                  <td className="py-2.5">{normalisasiJenisKost(kost.jenis_kost)}</td>
                   <td className="py-2.5">
                     <div className="flex items-center gap-1.5">
                       <button
@@ -439,7 +702,7 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
 
             <div
               onClick={() => fileInputRef.current?.click()}
-              className="cursor-pointer rounded-2xl border-2 border-dashed border-[#183626] bg-[#F6F6EE] p-5 text-center hover:bg-[#DCEAD7]/50 transition"
+              className="cursor-pointer rounded-2xl border-2 border-dashed border-[#183626] bg-[#F6F6EE] p-5 text-center transition hover:bg-[#DCEAD7]/50"
             >
               <p className="text-xs text-[#4A5D52]">Seret foto ke sini</p>
               <button
@@ -500,7 +763,7 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
               )}
             </div>
 
-            <p className="text-[10px] text-[#5C6F64] leading-relaxed">
+            <p className="text-[10px] leading-relaxed text-[#5C6F64]">
               JPG atau PNG, maksimal 5 foto, tiap foto maksimal 2 MB. Foto tampil di daftar peringkat dan halaman Bandingkan.
             </p>
           </div>
@@ -572,7 +835,7 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
               </div>
             )}
 
-            {kriteriaTambahan.map((kt) => {
+            {kriteriaTambahanAngka.map((kt) => {
               const kodeUpper = String(kt.kode || '').toUpperCase();
               const urutanIndex = kriteria.findIndex((item) => item.id === kt.id);
               const displayKode = urutanIndex >= 0 ? `C${urutanIndex + 1}` : kt.kode;
@@ -613,23 +876,42 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
             </div>
 
             <div>
-              <label className="block text-xs font-extrabold text-[#183626]">Tipe penghuni</label>
-              <div className="mt-1.5 flex gap-2">
-                {['Putra', 'Putri', 'Campur'].map((tipe) => (
-                  <button
-                    key={tipe}
-                    type="button"
-                    onClick={() => setTipePenghuni(tipe)}
-                    className={`rounded-full border border-[#183626] px-4 py-1 text-xs font-bold transition ${
-                      tipePenghuni === tipe
-                        ? 'bg-[#F7D02C] text-[#183626]'
-                        : 'bg-white text-[#183626]'
-                    }`}
-                  >
-                    {tipe}
-                  </button>
-                ))}
-              </div>
+              <label
+                htmlFor="input-link-gmaps"
+                className="block text-xs font-extrabold text-[#183626]"
+              >
+                Link Google Maps (opsional)
+              </label>
+              <input
+                id="input-link-gmaps"
+                type="url"
+                placeholder="https://maps.app.goo.gl/... atau https://www.google.com/maps/..."
+                value={linkGmaps}
+                onChange={(e) => setLinkGmaps(e.target.value)}
+                className="mt-1 w-full rounded-full border border-[#183626] px-3.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+              />
+              <p className="mt-0.5 text-[10px] text-[#5C6F64]">
+                Salin tautan lokasi kost dari Google Maps agar pengguna bisa membuka lokasinya langsung.
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="select-tipe-penghuni"
+                className="block text-xs font-extrabold text-[#183626]"
+              >
+                Tipe penghuni
+              </label>
+              <select
+                id="select-tipe-penghuni"
+                value={normalisasiJenisKost(tipePenghuni)}
+                onChange={(e) => setTipePenghuni(normalisasiJenisKost(e.target.value))}
+                className="mt-1 w-full rounded-full border border-[#183626] bg-white px-3.5 py-1.5 text-xs font-bold text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+              >
+                <option value="Putri">Putri</option>
+                <option value="Putra">Putra</option>
+                <option value="Campur">Campur</option>
+              </select>
             </div>
 
             <div>
@@ -649,16 +931,21 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
             </div>
           </div>
 
-          {/* Kolom 3: Fasilitas & Keamanan (hanya tampil jika kriterianya aktif) */}
-          {(showC4 || showC5) && (
+          {/* Kolom 3: Semua Kriteria Berbasis Daftar Rincian (C4, C5, maupun C6+) */}
+          {hasChecklistSection && (
             <div className="space-y-4 lg:col-span-4">
               {showC4 && (
                 <div>
-                  <label className="block text-xs font-extrabold text-[#183626]">
-                    {labelC4} (skor = jumlah dipilih)
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-extrabold text-[#183626]">
+                      {labelC4} (skor = jumlah dipilih)
+                    </label>
+                    <span className="rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
+                      {normalisasiPilihanAktif(fasilitas, daftarItemC4).length}/{daftarItemC4.length}
+                    </span>
+                  </div>
                   <div className="mt-2 grid grid-cols-2 gap-2">
-                    {DAFTAR_FASILITAS.map((item) => {
+                    {daftarItemC4.map((item) => {
                       const aktif = fasilitas.includes(item);
                       return (
                         <button
@@ -679,11 +966,16 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
 
               {showC5 && (
                 <div>
-                  <label className="block text-xs font-extrabold text-[#183626]">
-                    {labelC5} (skor = jumlah dipilih)
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-extrabold text-[#183626]">
+                      {labelC5} (skor = jumlah dipilih)
+                    </label>
+                    <span className="rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
+                      {normalisasiPilihanAktif(keamanan, daftarItemC5).length}/{daftarItemC5.length}
+                    </span>
+                  </div>
                   <div className="mt-2 grid grid-cols-2 gap-2">
-                    {DAFTAR_KEAMANAN.map((item) => {
+                    {daftarItemC5.map((item) => {
                       const aktif = keamanan.includes(item);
                       return (
                         <button
@@ -701,6 +993,42 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                   </div>
                 </div>
               )}
+
+              {kriteriaTambahanItem.map((kt) => {
+                const kodeUpper = String(kt.kode || '').toUpperCase();
+                const selectedList = Array.isArray(itemTambahan[kodeUpper])
+                  ? itemTambahan[kodeUpper]
+                  : [];
+                return (
+                  <div key={kt.kode}>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-extrabold text-[#183626]">
+                        {kt.nama || kt.nama_kriteria} (skor = jumlah dipilih)
+                      </label>
+                      <span className="rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
+                        {normalisasiPilihanAktif(selectedList, kt.items).length}/{kt.items.length}
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      {kt.items.map((item) => {
+                        const aktif = selectedList.includes(item);
+                        return (
+                          <button
+                            key={item}
+                            type="button"
+                            onClick={() => toggleItemTambahan(kodeUpper, item)}
+                            className={`rounded-full border border-[#183626] px-3 py-1.5 text-xs font-bold transition ${
+                              aktif ? 'bg-[#F7D02C] text-[#183626]' : 'bg-white text-[#183626]'
+                            }`}
+                          >
+                            {item}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
