@@ -140,6 +140,14 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
   const [notif, setNotif] = useState('');
   const [localItemMap, setLocalItemMap] = useState({});
 
+  const kriteriaSignature = useMemo(
+    () =>
+      Array.isArray(kriteria)
+        ? kriteria.map((k) => `${k?.id ?? ''}:${k?.kode ?? ''}`).join('|')
+        : '',
+    [kriteria]
+  );
+
   useEffect(() => {
     try {
       const savedMapRaw = window.localStorage.getItem(STORAGE_ITEM_MAP_KEY);
@@ -149,13 +157,18 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
       if (parsedFas && !parsedMap.C4) {
         parsedMap.C4 = parsedFas;
       }
-      setLocalItemMap(parsedMap && typeof parsedMap === 'object' ? parsedMap : {});
+      const nextMap =
+        parsedMap && typeof parsedMap === 'object' && !Array.isArray(parsedMap)
+          ? parsedMap
+          : {};
+      setLocalItemMap((prev) =>
+        JSON.stringify(prev) === JSON.stringify(nextMap) ? prev : nextMap
+      );
     } catch {
-      setLocalItemMap({});
+      setLocalItemMap((prev) => (Object.keys(prev).length === 0 ? prev : {}));
     }
-  }, [kriteria]);
+  }, [kriteriaSignature]);
 
-  // Cek kriteria aktif dari database
   const hasKriteriaData = kriteria.length > 0;
   const getKriteria = (kode) =>
     kriteria.find((k) => String(k.kode || '').toUpperCase() === kode);
@@ -178,7 +191,6 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
   const labelC4 = kritC4?.nama || kritC4?.nama_kriteria || 'Fasilitas';
   const labelC5 = kritC5?.nama || kritC5?.nama_kriteria || 'Keamanan';
 
-  // Daftar rincian dinamis C4 & C5
   const daftarItemC4 = useMemo(() => {
     if (!kritC4) return DEFAULT_FASILITAS;
     return ambilDaftarItemKriteria(kritC4, localItemMap) || DEFAULT_FASILITAS;
@@ -189,7 +201,6 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
     return ambilDaftarItemKriteria(kritC5, localItemMap) || DEFAULT_KEAMANAN;
   }, [kritC5, localItemMap]);
 
-  // Pisahkan kriteria tambahan (C6+) menjadi: berbasis angka vs berbasis daftar rincian
   const kriteriaTambahan = useMemo(
     () =>
       kriteria.filter(
@@ -219,7 +230,6 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
     [kriteriaTambahan, localItemMap]
   );
 
-  // Form State
   const [namaKost, setNamaKost] = useState('');
   const [hargaInput, setHargaInput] = useState('');
   const [jarakMeter, setJarakMeter] = useState('');
@@ -396,9 +406,16 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
     const fasilitasClean = normalisasiPilihanAktif(fasilitas, daftarItemC4);
     const keamananClean = normalisasiPilihanAktif(keamanan, daftarItemC5);
 
-    // Sinkronkan skor numerik kriteria tambahan (angka maupun jumlah rincian yang dipilih)
-    const nilaiTambahanFinal = { ...nilaiTambahan };
+    // Sinkronkan skor numerik hanya untuk kriteria tambahan yang masih aktif
+    const nilaiTambahanFinal = {};
     const itemTambahanFinal = {};
+
+    kriteriaTambahanAngka.forEach((kt) => {
+      const kodeUpper = String(kt.kode || '').toUpperCase();
+      const rawVal = nilaiTambahan[kodeUpper] ?? nilaiTambahan[kt.kode];
+      nilaiTambahanFinal[kodeUpper] = rawVal === '' || rawVal === undefined ? 0 : Number(rawVal);
+    });
+
     kriteriaTambahanItem.forEach((kt) => {
       const kodeUpper = String(kt.kode || '').toUpperCase();
       const dipilih = normalisasiPilihanAktif(itemTambahan[kodeUpper], kt.items);
@@ -863,9 +880,7 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
             })}
 
             <div>
-              <label className="block text-xs font-extrabold text-[#183626]">
-                Alamat atau patokan
-              </label>
+              <label className="block text-xs font-extrabold text-[#183626]">Alamat</label>
               <input
                 type="text"
                 placeholder="mis. Jl. Soputan, Kairagi Satu"
@@ -876,37 +891,26 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
             </div>
 
             <div>
-              <label
-                htmlFor="input-link-gmaps"
-                className="block text-xs font-extrabold text-[#183626]"
-              >
+              <label className="block text-xs font-extrabold text-[#183626]">
                 Link Google Maps (opsional)
               </label>
               <input
-                id="input-link-gmaps"
                 type="url"
-                placeholder="https://maps.app.goo.gl/... atau https://www.google.com/maps/..."
+                placeholder="https://maps.google.com/..."
                 value={linkGmaps}
                 onChange={(e) => setLinkGmaps(e.target.value)}
                 className="mt-1 w-full rounded-full border border-[#183626] px-3.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
               />
-              <p className="mt-0.5 text-[10px] text-[#5C6F64]">
-                Salin tautan lokasi kost dari Google Maps agar pengguna bisa membuka lokasinya langsung.
-              </p>
             </div>
 
             <div>
-              <label
-                htmlFor="select-tipe-penghuni"
-                className="block text-xs font-extrabold text-[#183626]"
-              >
+              <label className="block text-xs font-extrabold text-[#183626]">
                 Tipe penghuni
               </label>
               <select
-                id="select-tipe-penghuni"
-                value={normalisasiJenisKost(tipePenghuni)}
-                onChange={(e) => setTipePenghuni(normalisasiJenisKost(e.target.value))}
-                className="mt-1 w-full rounded-full border border-[#183626] bg-white px-3.5 py-1.5 text-xs font-bold text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+                value={tipePenghuni}
+                onChange={(e) => setTipePenghuni(e.target.value)}
+                className="mt-1 w-full rounded-full border border-[#183626] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#183626] focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
               >
                 <option value="Putri">Putri</option>
                 <option value="Putra">Putra</option>
@@ -916,35 +920,29 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
 
             <div>
               <label className="block text-xs font-extrabold text-[#183626]">
-                Nomor WhatsApp pemilik atau penjaga (opsional)
+                Kontak WhatsApp (opsional)
               </label>
               <input
                 type="text"
-                placeholder="mis. 628123456789 (boleh dikosongkan)"
+                placeholder="mis. 081234567890"
                 value={kontakWa}
                 onChange={(e) => setKontakWa(e.target.value)}
                 className="mt-1 w-full rounded-full border border-[#183626] px-3.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
               />
-              <p className="mt-0.5 text-[10px] text-[#5C6F64]">
-                Format 62..., tanpa spasi atau tanda +. Nomor hanya ditampilkan dengan izin pemilik.
-              </p>
             </div>
           </div>
 
-          {/* Kolom 3: Semua Kriteria Berbasis Daftar Rincian (C4, C5, maupun C6+) */}
+          {/* Kolom 3: Checklist Rincian Kriteria (C4, C5, & Tambahan) */}
           {hasChecklistSection && (
             <div className="space-y-4 lg:col-span-4">
               {showC4 && (
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-extrabold text-[#183626]">
-                      {labelC4} (skor = jumlah dipilih)
-                    </label>
-                    <span className="rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
-                      {normalisasiPilihanAktif(fasilitas, daftarItemC4).length}/{daftarItemC4.length}
-                    </span>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-extrabold text-[#183626]">
+                      {labelC4} ({fasilitas.length}/{daftarItemC4.length})
+                    </h3>
                   </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
+                  <div className="mt-2 flex flex-wrap gap-1.5">
                     {daftarItemC4.map((item) => {
                       const aktif = fasilitas.includes(item);
                       return (
@@ -952,11 +950,13 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                           key={item}
                           type="button"
                           onClick={() => toggleItem(fasilitas, setFasilitas, item)}
-                          className={`rounded-full border border-[#183626] px-3 py-1.5 text-xs font-bold transition ${
-                            aktif ? 'bg-[#F7D02C] text-[#183626]' : 'bg-white text-[#183626]'
+                          className={`rounded-full border border-[#183626] px-3 py-1 text-[11px] font-bold transition ${
+                            aktif
+                              ? 'bg-[#1B5E3A] text-white'
+                              : 'bg-white text-[#183626] hover:bg-[#DCEAD7]'
                           }`}
                         >
-                          {item}
+                          {aktif ? `✓ ${item}` : item}
                         </button>
                       );
                     })}
@@ -966,15 +966,12 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
 
               {showC5 && (
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-extrabold text-[#183626]">
-                      {labelC5} (skor = jumlah dipilih)
-                    </label>
-                    <span className="rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
-                      {normalisasiPilihanAktif(keamanan, daftarItemC5).length}/{daftarItemC5.length}
-                    </span>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-extrabold text-[#183626]">
+                      {labelC5} ({keamanan.length}/{daftarItemC5.length})
+                    </h3>
                   </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
+                  <div className="mt-2 flex flex-wrap gap-1.5">
                     {daftarItemC5.map((item) => {
                       const aktif = keamanan.includes(item);
                       return (
@@ -982,11 +979,13 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                           key={item}
                           type="button"
                           onClick={() => toggleItem(keamanan, setKeamanan, item)}
-                          className={`rounded-full border border-[#183626] px-3 py-1.5 text-xs font-bold transition ${
-                            aktif ? 'bg-[#F7D02C] text-[#183626]' : 'bg-white text-[#183626]'
+                          className={`rounded-full border border-[#183626] px-3 py-1 text-[11px] font-bold transition ${
+                            aktif
+                              ? 'bg-[#1B5E3A] text-white'
+                              : 'bg-white text-[#183626] hover:bg-[#DCEAD7]'
                           }`}
                         >
-                          {item}
+                          {aktif ? `✓ ${item}` : item}
                         </button>
                       );
                     })}
@@ -1001,15 +1000,12 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                   : [];
                 return (
                   <div key={kt.kode}>
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="block text-xs font-extrabold text-[#183626]">
-                        {kt.nama || kt.nama_kriteria} (skor = jumlah dipilih)
-                      </label>
-                      <span className="rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
-                        {normalisasiPilihanAktif(selectedList, kt.items).length}/{kt.items.length}
-                      </span>
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-extrabold text-[#183626]">
+                        {kt.nama || kt.nama_kriteria} ({selectedList.length}/{kt.items.length})
+                      </h3>
                     </div>
-                    <div className="mt-2 grid grid-cols-2 gap-2">
+                    <div className="mt-2 flex flex-wrap gap-1.5">
                       {kt.items.map((item) => {
                         const aktif = selectedList.includes(item);
                         return (
@@ -1017,11 +1013,13 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                             key={item}
                             type="button"
                             onClick={() => toggleItemTambahan(kodeUpper, item)}
-                            className={`rounded-full border border-[#183626] px-3 py-1.5 text-xs font-bold transition ${
-                              aktif ? 'bg-[#F7D02C] text-[#183626]' : 'bg-white text-[#183626]'
+                            className={`rounded-full border border-[#183626] px-3 py-1 text-[11px] font-bold transition ${
+                              aktif
+                                ? 'bg-[#1B5E3A] text-white'
+                                : 'bg-white text-[#183626] hover:bg-[#DCEAD7]'
                             }`}
                           >
-                            {item}
+                            {aktif ? `✓ ${item}` : item}
                           </button>
                         );
                       })}

@@ -17,6 +17,14 @@ const ADMIN_SCENE_CANDIDATES = [
   '/admin-scene.webp',
 ];
 
+function sortByKodeNumerik(list) {
+  return [...(list || [])].sort((a, b) => {
+    const numA = parseInt(String(a?.kode || '').replace(/\D/g, ''), 10) || 0;
+    const numB = parseInt(String(b?.kode || '').replace(/\D/g, ''), 10) || 0;
+    return numA - numB;
+  });
+}
+
 function EyeToggleButton({ visible, onToggle, label }) {
   return (
     <button
@@ -278,8 +286,10 @@ export default function AdminPage() {
         supabase.from('log_pencarian').select('*'),
       ]);
 
-      const altList = !resAlt.error && resAlt.data ? resAlt.data : [];
-      const kritList = !resKrit.error && resKrit.data ? resKrit.data : [];
+      const altList =
+        !resAlt.error && resAlt.data ? sortByKodeNumerik(resAlt.data) : [];
+      const kritList =
+        !resKrit.error && resKrit.data ? sortByKodeNumerik(resKrit.data) : [];
       const logs = !resLog.error && resLog.data ? resLog.data : [];
 
       setAlternatif(altList);
@@ -452,7 +462,6 @@ export default function AdminPage() {
   if (!isAuthenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F3F5EB] px-4 py-8 font-sans text-[#183626] sm:px-8">
-        {/* Animasi CSS murni — langsung aktif tanpa install paket tambahan */}
         <style>{`
           @keyframes adminKarakterGerak {
             0%, 100% { transform: translateY(0px) scale(1); }
@@ -502,7 +511,7 @@ export default function AdminPage() {
         `}</style>
 
         <div className="mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-12">
-          {/* KARTU KIRI: Krem Polkadot + Badge Khusus Admin + Judul + Ilustrasi 4 Karakter Bergerak */}
+          {/* KARTU KIRI */}
           <div
             className="anim-admin-masuk relative flex flex-col justify-between overflow-hidden rounded-[28px] border-2 border-[#183626] p-6 shadow-[0_6px_0_#1B5E3A] sm:p-9 lg:col-span-7"
             style={{
@@ -538,7 +547,6 @@ export default function AdminPage() {
               </p>
             </div>
 
-            {/* Ilustrasi 4 Mahasiswa & Rumah Kost dengan Animasi Gerak Halus */}
             <div className="relative mt-6 overflow-hidden rounded-2xl">
               <span
                 aria-hidden="true"
@@ -569,12 +577,11 @@ export default function AdminPage() {
             </div>
           </div>
 
-          {/* KARTU KANAN: Form Masuk / Reset Kata Sandi */}
+          {/* KARTU KANAN */}
           <div className="anim-admin-masuk flex justify-center lg:col-span-5">
             <div className="w-full max-w-md rounded-[28px] border-2 border-[#183626] bg-white p-7 shadow-[6px_6px_0_#1B5E3A] sm:p-8">
               {authMode === 'login' && (
                 <>
-                  {/* Header Avatar + Halo, admin! + Masuk admin */}
                   <div className="flex items-center gap-3.5">
                     <AdminAvatarBadge />
                     <div>
@@ -853,10 +860,9 @@ export default function AdminPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F6EE] font-sans text-[#183626] md:flex-row">
-      {/* Sidebar Kiri — Hijau Sage Lembut (#DCEAD7) agar logo tampil menyatu tanpa kotak */}
+      {/* Sidebar Kiri */}
       <aside className="flex w-full shrink-0 flex-col justify-between border-b-2 border-[#183626] bg-[#DCEAD7] p-5 text-[#183626] md:sticky md:top-0 md:h-screen md:w-64 md:border-b-0 md:border-r-2 lg:w-72">
         <div>
-          {/* Brand & Tombol Mobile */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <img
@@ -886,7 +892,6 @@ export default function AdminPage() {
             </button>
           </div>
 
-          {/* Menu Navigasi Sidebar */}
           <nav
             className={`mt-6 space-y-1.5 ${
               mobileMenuOpen ? 'block' : 'hidden'
@@ -915,7 +920,6 @@ export default function AdminPage() {
           </nav>
         </div>
 
-        {/* Tombol Bawah Sidebar */}
         <div
           className={`mt-6 space-y-2 border-t-2 border-[#183626]/15 pt-4 ${
             mobileMenuOpen ? 'block' : 'hidden'
@@ -955,7 +959,11 @@ export default function AdminPage() {
                 />
               )}
               {activeTab === 'alternatif' && (
-                <AlternatifTab alternatif={alternatif} onRefresh={fetchAllData} />
+                <AlternatifTab
+                  alternatif={alternatif}
+                  kriteria={kriteria}
+                  onRefresh={fetchAllData}
+                />
               )}
               {activeTab === 'kriteria' && (
                 <KriteriaTab kriteria={kriteria} onRefresh={fetchAllData} />

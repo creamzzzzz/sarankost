@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
+import { supabase } from '@/lib/supabase';
 import {
   hitungSAW,
   format4Desimal,
@@ -12,24 +13,8 @@ import {
 const STORAGE_FASILITAS_KEY = 'pilihkost_daftar_fasilitas_v1';
 const STORAGE_ITEM_MAP_KEY = 'pilihkost_daftar_item_kriteria_v1';
 
-// Bobot pengujian pada Jurnal Bab III.B.4 & Tabel 6
-const BOBOT_JURNAL_DEFAULT = {
-  C1: 30,
-  C2: 20,
-  C3: 15,
-  C4: 15,
-  C5: 20,
-};
-
-const BOBOT_KUESIONER_DEFAULT = {
-  C1: 25,
-  C2: 20,
-  C3: 15,
-  C4: 20,
-  C5: 20,
-};
-
-const BOBOT_RATA_RATA_DEFAULT = {
+// Cadangan bobot rata-rata jika tabel sesi_pengguna belum memiliki data
+const BOBOT_RATA_RATA_FALLBACK = {
   C1: 28,
   C2: 22,
   C3: 12,
@@ -64,60 +49,149 @@ function parseDaftarItem(raw) {
   return null;
 }
 
+function parseBobotLog(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+}
+
 function formatRupiah(angka) {
   return `Rp${Number(angka || 0).toLocaleString('id-ID')}`;
 }
 
-function hitungBobotPreset(listKriteria, jenisPreset) {
-  if (!listKriteria || listKriteria.length === 0) return {};
-
-  const rawValues = listKriteria.map((k) => {
-    const kode = String(k.kode || '').toUpperCase();
-    if (jenisPreset === 'jurnal') {
-      return BOBOT_JURNAL_DEFAULT[kode] ?? 15;
-    }
-    if (jenisPreset === 'rata_rata') {
-      return BOBOT_RATA_RATA_DEFAULT[kode] ?? (Number(k.bobot_default ?? k.bobot) || 20);
-    }
-    return Number(k.bobot_default ?? k.bobot) || BOBOT_KUESIONER_DEFAULT[kode] || 20;
-  });
-
+function normalisasiKe100(listKriteria, rawValues) {
   const totalRaw = rawValues.reduce((acc, v) => acc + v, 0);
   if (totalRaw <= 0) {
     const rata = Math.floor(100 / listKriteria.length);
     const hasil = {};
     listKriteria.forEach((k, idx) => {
-      hasil[k.kode] =
-        idx === 0 ? 100 - rata * (listKriteria.length - 1) : rata;
+      hasil[k.kode] = idx === 0 ? 100 - rata * (listKriteria.length - 1) : rata;
     });
     return hasil;
   }
 
-  const normalized = rawValues.map((v) => Math.round((v / totalRaw) * 100));
-  const diff = 100 - normalized.reduce((acc, v) => acc + v, 0);
-  if (diff !== 0 && normalized.length > 0) {
-    normalized[0] = Math.max(0, normalized[0] + diff);
+  // Pembulatan sisa terbesar agar total bobot selalu tepat 100%
+  const exact = rawValues.map((v) => (v / totalRaw) * 100);
+  const floored = exact.map((v) => Math.floor(v));
+  const sisa = 100 - floored.reduce((acc, v) => acc + v, 0);
+  const urutanSisa = exact
+    .map((v, idx) => ({ idx, frac: v - floored[idx] }))
+    .sort((a, b) => b.frac - a.frac);
+
+  for (let i = 0; i < sisa; i++) {
+    floored[urutanSisa[i % urutanSisa.length].idx] += 1;
   }
 
   const hasil = {};
   listKriteria.forEach((k, idx) => {
-    hasil[k.kode] = normalized[idx];
+    hasil[k.kode] = floored[idx];
   });
   return hasil;
 }
 
-export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
+function hitungRataRataPengguna(listKriteria, logs = []) {
+  if (!listKriteria || listKriteria.length === 0) {
+    return { bobot: {}, jumlahSesi: 0 };
+  }
+
+  const parsedLogs = (Array.isArray(logs) ? logs : [])
+    .map((row) =>
+      parseBobotLog(
+        row?.preferensi_bobot ?? row?.bobot_preferensi ?? row?.bobot ?? row?.preferensi
+      )
+    )
+    .filter((obj) => {
+      if (!obj) return false;
+      return listKriteria.some((k) => {
+        const kodeUpper = String(k.kode || '').toUpperCase();
+        const val = obj[kodeUpper] ?? obj[k.kode] ?? obj[kodeUpper.toLowerCase()];
+        return val !== undefined && val !== null && !isNaN(Number(val));
+      });
+    });
+
+  if (parsedLogs.length > 0) {
+    const avgValues = listKriteria.map((k) => {
+      const kodeUpper = String(k.kode || '').toUpperCase();
+      let total = 0;
+      let count = 0;
+
+      parsedLogs.forEach((obj) => {
+        const rawVal = obj[kodeUpper] ?? obj[k.kode] ?? obj[kodeUpper.toLowerCase()];
+        if (rawVal !== undefined && rawVal !== null && !isNaN(Number(rawVal))) {
+          total += Number(rawVal);
+          count += 1;
+        }
+      });
+
+      return count > 0 ? total / count : 0;
+    });
+
+    return {
+      bobot: normalisasiKe100(listKriteria, avgValues),
+      jumlahSesi: parsedLogs.length,
+    };
+  }
+
+  const fallbackValues = listKriteria.map((k) => {
+    const kodeUpper = String(k.kode || '').toUpperCase();
+    return BOBOT_RATA_RATA_FALLBACK[kodeUpper] ?? (Number(k.bobot_default ?? k.bobot) || 15);
+  });
+
+  return {
+    bobot: normalisasiKe100(listKriteria, fallbackValues),
+    jumlahSesi: 0,
+  };
+}
+
+export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPencarian = null }) {
   const [mounted, setMounted] = useState(false);
   const [kelompokFilter, setKelompokFilter] = useState('Putri');
-  const [preset, setPreset] = useState('jurnal');
+  const [modeBobot, setModeBobot] = useState('rata_rata'); // 'rata_rata' | 'manual'
+  const [logsDb, setLogsDb] = useState([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
   const [localItemMap, setLocalItemMap] = useState({});
   const [bobotPersen, setBobotPersen] = useState(() =>
-    hitungBobotPreset(kriteria, 'jurnal')
+    hitungRataRataPengguna(kriteria, Array.isArray(logPencarian) ? logPencarian : []).bobot
   );
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // Ambil riwayat preferensi pengguna dari tabel sesi_pengguna di Supabase jika tidak dikirim via props
+  useEffect(() => {
+    if (Array.isArray(logPencarian)) {
+      setLogsDb(logPencarian);
+      return;
+    }
+
+    let aktif = true;
+    const fetchLogs = async () => {
+      setLoadingLogs(true);
+      try {
+        const { data, error } = await supabase.from('sesi_pengguna').select('*');
+        if (!error && Array.isArray(data) && aktif) {
+          setLogsDb(data);
+        }
+      } catch {
+        // Tetap gunakan fallback jika tabel belum tersedia atau kosong
+      } finally {
+        if (aktif) setLoadingLogs(false);
+      }
+    };
+
+    fetchLogs();
+    return () => {
+      aktif = false;
+    };
+  }, [logPencarian]);
 
   useEffect(() => {
     try {
@@ -134,19 +208,24 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
     }
   }, [kriteria]);
 
+  const hasilRataRata = useMemo(
+    () => hitungRataRataPengguna(kriteria, logsDb),
+    [kriteria, logsDb]
+  );
+
   useEffect(() => {
-    if (preset === 'jurnal' || preset === 'kuesioner' || preset === 'rata_rata') {
-      setBobotPersen(hitungBobotPreset(kriteria, preset));
+    if (modeBobot === 'rata_rata') {
+      setBobotPersen(hasilRataRata.bobot);
     } else {
       setBobotPersen((prev) => {
         const updated = {};
         kriteria.forEach((k) => {
-          updated[k.kode] = prev[k.kode] ?? 0;
+          updated[k.kode] = prev[k.kode] ?? hasilRataRata.bobot[k.kode] ?? 0;
         });
         return updated;
       });
     }
-  }, [kriteria, preset]);
+  }, [kriteria, modeBobot, hasilRataRata]);
 
   const kriteriaEnriched = useMemo(() => {
     return (kriteria || []).map((c, idx) => {
@@ -178,15 +257,15 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
     });
   }, [kriteria, localItemMap]);
 
-  const handlePreset = (jenis) => {
-    setPreset(jenis);
-    if (jenis === 'jurnal' || jenis === 'kuesioner' || jenis === 'rata_rata') {
-      setBobotPersen(hitungBobotPreset(kriteria, jenis));
+  const handlePilihMode = (mode) => {
+    setModeBobot(mode);
+    if (mode === 'rata_rata') {
+      setBobotPersen(hasilRataRata.bobot);
     }
   };
 
   const handleSliderChange = (kode, val) => {
-    setPreset('kustom');
+    setModeBobot('manual');
     setBobotPersen((prev) => ({ ...prev, [kode]: Number(val) }));
   };
 
@@ -250,7 +329,7 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
       <h1 className="text-2xl font-extrabold text-[#183626]">Simulasi SAW</h1>
 
       <div className="rounded-2xl border-2 border-[#183626] bg-white px-5 py-3.5 text-xs text-[#4A5D52]">
-        Simulasi perhitungan SAW (konversi skala 1–5, normalisasi 4 desimal tanpa pembulatan, serta pemisahan kelompok Putri dan Putra/Campur sesuai jurnal).
+        Simulasi perhitungan SAW berdasarkan rata-rata preferensi pengguna atau pengaturan bobot manual pada kelompok penghuni yang dipilih.
       </div>
 
       {/* Pemilih Kelompok Penghuni */}
@@ -288,19 +367,17 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
 
           <div className="mt-3 flex flex-wrap gap-2">
             {[
-              { id: 'jurnal', label: 'Jurnal (30/20/15/15/20)' },
-              { id: 'kuesioner', label: 'Kuesioner' },
               { id: 'rata_rata', label: 'Rata-rata pengguna' },
-              { id: 'kustom', label: 'Kustom' },
+              { id: 'manual', label: 'Bobot manual' },
             ].map((btn) => (
               <button
                 key={btn.id}
                 type="button"
-                onClick={() => handlePreset(btn.id)}
+                onClick={() => handlePilihMode(btn.id)}
                 className={`rounded-full border border-[#183626] px-3.5 py-1 text-xs font-bold transition ${
-                  preset === btn.id
+                  modeBobot === btn.id
                     ? 'bg-[#F7D02C] text-[#183626]'
-                    : 'bg-white text-[#183626]'
+                    : 'bg-white text-[#183626] hover:bg-slate-100'
                 }`}
               >
                 {btn.label}
@@ -308,7 +385,17 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
             ))}
           </div>
 
-          <div className="mt-5 space-y-4">
+          <p className="mt-2.5 text-[11px] text-[#5C6F64]">
+            {modeBobot === 'rata_rata'
+              ? loadingLogs
+                ? 'Menghitung rata-rata dari riwayat sesi pengguna...'
+                : hasilRataRata.jumlahSesi > 0
+                ? `Menggunakan rata-rata dari ${hasilRataRata.jumlahSesi} sesi pengguna.`
+                : 'Belum ada riwayat sesi pengguna; menampilkan bobot bawaan sementara.'
+              : 'Geser slider di bawah untuk mengatur persentase bobot tiap kriteria.'}
+          </p>
+
+          <div className="mt-4 space-y-4">
             {kriteria.map((item, idx) => (
               <div key={item.id || item.kode}>
                 <div className="flex justify-between text-xs font-extrabold text-[#183626]">
@@ -354,17 +441,17 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
                   1. Matriks keputusan (X) — rating kecocokan skala 1–5
                 </h3>
                 <p className="text-[11px] text-[#5C6F64]">
-                  Angka utama adalah rating skala 1–5 jurnal; teks kecil di bawahnya adalah data mentah.
+                  Angka utama adalah rating skala 1–5; teks kecil di bawahnya adalah data mentah.
                 </p>
                 <table className="mt-3 w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[#183626]">
-                      <th className="py-2 font-extrabold">Alternatif</th>
+                      <th className="py-2 pr-3 font-extrabold whitespace-nowrap">Alternatif</th>
                       {kriteriaEnriched.map((c) => (
                         <th
                           key={c.id || c.kode}
                           title={c.nama || c.nama_kriteria}
-                          className="py-2 font-extrabold"
+                          className="py-2 pr-3 font-extrabold whitespace-nowrap"
                         >
                           {c.displayKode}
                         </th>
@@ -377,9 +464,11 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
                       const mentahMap = k.nilai_mentah || {};
                       return (
                         <tr key={k.id}>
-                          <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
+                          <td className="py-2 pr-3 font-semibold text-[#183626] whitespace-nowrap">
+                            {k.nama_kost}
+                          </td>
                           {kriteriaEnriched.map((c) => (
-                            <td key={c.id || c.kode} className="py-2">
+                            <td key={c.id || c.kode} className="py-2 pr-3 whitespace-nowrap">
                               <span className="font-extrabold text-[#183626]">
                                 {skalaMap[c.kodeUpper] ?? 0}
                               </span>
@@ -404,12 +493,12 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
                 <table className="mt-3 w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[#183626]">
-                      <th className="py-2 font-extrabold">Alternatif</th>
+                      <th className="py-2 pr-3 font-extrabold whitespace-nowrap">Alternatif</th>
                       {kriteriaEnriched.map((c) => (
                         <th
                           key={c.id || c.kode}
                           title={c.nama || c.nama_kriteria}
-                          className="py-2 font-extrabold"
+                          className="py-2 pr-3 font-extrabold whitespace-nowrap"
                         >
                           {c.displayKode}
                         </th>
@@ -419,9 +508,11 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
                   <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
                     {hasilSAW.map((k) => (
                       <tr key={k.id}>
-                        <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
+                        <td className="py-2 pr-3 font-semibold text-[#183626] whitespace-nowrap">
+                          {k.nama_kost}
+                        </td>
                         {kriteriaEnriched.map((c) => (
-                          <td key={c.id || c.kode} className="py-2">
+                          <td key={c.id || c.kode} className="py-2 pr-3 whitespace-nowrap">
                             {format4Desimal(k.normalisasi?.[c.kodeUpper] ?? 0)}
                           </td>
                         ))}
@@ -439,17 +530,21 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [] }) {
                 <table className="mt-3 w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[#183626]">
-                      <th className="py-2 font-extrabold">Peringkat</th>
-                      <th className="py-2 font-extrabold">Alternatif</th>
-                      <th className="py-2 font-extrabold">Skor Akhir (V)</th>
+                      <th className="py-2 pr-3 font-extrabold whitespace-nowrap">Peringkat</th>
+                      <th className="py-2 pr-3 font-extrabold whitespace-nowrap">Alternatif</th>
+                      <th className="py-2 font-extrabold whitespace-nowrap">Skor Akhir (V)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
                     {hasilSAW.map((k, idx) => (
                       <tr key={k.id}>
-                        <td className="py-2 font-extrabold text-[#183626]">#{idx + 1}</td>
-                        <td className="py-2 font-semibold text-[#183626]">{k.nama_kost}</td>
-                        <td className="py-2 font-extrabold text-[#183626]">
+                        <td className="py-2 pr-3 font-extrabold text-[#183626] whitespace-nowrap">
+                          #{idx + 1}
+                        </td>
+                        <td className="py-2 pr-3 font-semibold text-[#183626] whitespace-nowrap">
+                          {k.nama_kost}
+                        </td>
+                        <td className="py-2 font-extrabold text-[#183626] whitespace-nowrap">
                           {format4Desimal(k.skor_akhir ?? 0)}
                         </td>
                       </tr>

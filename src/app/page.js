@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   hitungSAW,
@@ -83,6 +83,26 @@ function parseJsonObject(raw) {
   return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
 }
 
+function readLocalItemMapFromStorage() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const savedMapRaw = window.localStorage.getItem(STORAGE_ITEM_MAP_KEY);
+    const parsedMap = savedMapRaw ? JSON.parse(savedMapRaw) : {};
+    const savedFasRaw = window.localStorage.getItem(STORAGE_FASILITAS_KEY);
+    const parsedFas = parseDaftarItem(savedFasRaw);
+    const normalized =
+      parsedMap && typeof parsedMap === 'object' && !Array.isArray(parsedMap)
+        ? { ...parsedMap }
+        : {};
+    if (parsedFas && !normalized.C4) {
+      normalized.C4 = parsedFas;
+    }
+    return normalized;
+  } catch {
+    return {};
+  }
+}
+
 function formatRupiah(angka) {
   return `Rp${Number(angka || 0).toLocaleString('id-ID')}`;
 }
@@ -120,12 +140,16 @@ export default function SaranKostPage() {
   const [localItemMap, setLocalItemMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [saveLogError, setSaveLogError] = useState('');
   const [sceneIdx, setSceneIdx] = useState(0);
 
   const [tipeKost, setTipeKost] = useState('Putra/Campur');
   const [skorInput, setSkorInput] = useState(DEFAULT_SKOR_USER);
   const [selectedCompareIds, setSelectedCompareIds] = useState([]);
   const [showDetailSaw, setShowDetailSaw] = useState(false);
+
+  const lastSavedSignatureRef = useRef('');
+  const isSavingLogRef = useRef(false);
 
   const [lightbox, setLightbox] = useState({
     open: false,
@@ -136,69 +160,93 @@ export default function SaranKostPage() {
 
   const sceneSrc = sceneIdx < SCENE_CANDIDATES.length ? SCENE_CANDIDATES[sceneIdx] : null;
 
-  useEffect(() => {
-    try {
-      const savedMapRaw = window.localStorage.getItem(STORAGE_ITEM_MAP_KEY);
-      const parsedMap = savedMapRaw ? JSON.parse(savedMapRaw) : {};
-      const savedFasRaw = window.localStorage.getItem(STORAGE_FASILITAS_KEY);
-      const parsedFas = parseDaftarItem(savedFasRaw);
-      if (parsedFas && !parsedMap.C4) {
-        parsedMap.C4 = parsedFas;
-      }
-      setLocalItemMap(parsedMap && typeof parsedMap === 'object' ? parsedMap : {});
-    } catch {
-      setLocalItemMap({});
-    }
-  }, []);
+  const fetchData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    const cachedMap = readLocalItemMapFromStorage();
 
-  useEffect(() => {
-    async function fetchData() {
-      setLoading(true);
-      const [resAlt, resKrit] = await Promise.all([
-        supabase.from('alternatif').select('*').order('kode', { ascending: true }),
-        supabase.from('kriteria').select('*').order('kode', { ascending: true }),
-      ]);
+    const [resAlt, resKrit] = await Promise.all([
+      supabase.from('alternatif').select('*').order('kode', { ascending: true }),
+      supabase.from('kriteria').select('*').order('kode', { ascending: true }),
+    ]);
 
-      if (resAlt.error || resKrit.error) {
-        setErrorMsg(resAlt.error?.message || resKrit.error?.message);
-      } else {
-        const sortedKrit = [...(resKrit.data || [])].sort((a, b) => {
-          const numA = parseInt(String(a.kode || '').replace(/\D/g, ''), 10) || 0;
-          const numB = parseInt(String(b.kode || '').replace(/\D/g, ''), 10) || 0;
-          return numA - numB;
-        });
-        setAlternatif(resAlt.data || []);
-        setKriteria(sortedKrit);
+    if (resAlt.error || resKrit.error) {
+      setErrorMsg(resAlt.error?.message || resKrit.error?.message || 'Gagal memuat data');
+    } else {
+      setErrorMsg('');
+      const sortedAlt = [...(resAlt.data || [])].sort((a, b) => {
+        const numA = parseInt(String(a.kode || '').replace(/\D/g, ''), 10) || 0;
+        const numB = parseInt(String(b.kode || '').replace(/\D/g, ''), 10) || 0;
+        return numA - numB;
+      });
+      const sortedKrit = [...(resKrit.data || [])].sort((a, b) => {
+        const numA = parseInt(String(a.kode || '').replace(/\D/g, ''), 10) || 0;
+        const numB = parseInt(String(b.kode || '').replace(/\D/g, ''), 10) || 0;
+        return numA - numB;
+      });
 
-        // Sinkronkan cache lokal jika daftar_item tersedia dari database
-        try {
-          const nextLocalMap = { ...localItemMap };
-          let changed = false;
-          sortedKrit.forEach((k) => {
-            const kodeUpper = String(k.kode || '').trim().toUpperCase();
-            const dariDb =
-              parseDaftarItem(k.daftar_item) ||
-              (kodeUpper === 'C4' ? parseDaftarItem(k.daftar_fasilitas) : null);
-            if (dariDb && dariDb.length > 0) {
-              nextLocalMap[kodeUpper] = dariDb;
-              changed = true;
-              if (kodeUpper === 'C4') {
-                window.localStorage.setItem(STORAGE_FASILITAS_KEY, JSON.stringify(dariDb));
-              }
+      setAlternatif(sortedAlt);
+      setKriteria(sortedKrit);
+
+      // Sinkronkan cache lokal dengan daftar_item terbaru dari database
+      const nextLocalMap = { ...cachedMap };
+      let changed = false;
+      sortedKrit.forEach((k) => {
+        const kodeUpper = String(k.kode || '').trim().toUpperCase();
+        const dariDb =
+          parseDaftarItem(k.daftar_item) ||
+          (kodeUpper === 'C4' ? parseDaftarItem(k.daftar_fasilitas) : null);
+        if (dariDb && dariDb.length > 0) {
+          nextLocalMap[kodeUpper] = dariDb;
+          changed = true;
+          if (kodeUpper === 'C4' && typeof window !== 'undefined') {
+            try {
+              window.localStorage.setItem(STORAGE_FASILITAS_KEY, JSON.stringify(dariDb));
+            } catch {
+              // abaikan
             }
-          });
-          if (changed) {
-            setLocalItemMap(nextLocalMap);
-            window.localStorage.setItem(STORAGE_ITEM_MAP_KEY, JSON.stringify(nextLocalMap));
           }
+        }
+      });
+
+      setLocalItemMap(nextLocalMap);
+      if (changed && typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(STORAGE_ITEM_MAP_KEY, JSON.stringify(nextLocalMap));
         } catch {
-          // abaikan jika storage tidak tersedia
+          // abaikan
         }
       }
-      setLoading(false);
     }
-    fetchData();
+
+    if (!silent) setLoading(false);
   }, []);
+
+  useEffect(() => {
+    setLocalItemMap(readLocalItemMapFromStorage());
+    fetchData(false);
+  }, [fetchData]);
+
+  // Ambil ulang data terbaru dari Supabase saat tab kembali aktif atau berpindah langkah
+  useEffect(() => {
+    const handleFocus = () => fetchData(true);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchData(true);
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [fetchData]);
+
+  useEffect(() => {
+    if (step === 'prioritas' || step === 'hasil') {
+      fetchData(true);
+    }
+  }, [step, fetchData]);
 
   useEffect(() => {
     if (!lightbox.open) return;
@@ -303,7 +351,7 @@ export default function SaranKostPage() {
   const isKriteriaAktif = (kode) =>
     daftarKriteriaAktif.some((c) => c.kode === String(kode || '').toUpperCase());
 
-  const getItemAktifKost = (kost, crit) => {
+  const getItemAktifKost = useCallback((kost, crit) => {
     if (!crit?.daftarItem || crit.daftarItem.length === 0) return [];
     let rawList = [];
     if (crit.kode === 'C4') {
@@ -326,7 +374,7 @@ export default function SaranKostPage() {
       }
     });
     return hasil;
-  };
+  }, []);
 
   const getDeskripsiKriteria = (crit) => {
     if (crit.kode === 'C1') return 'Makin murah makin penting';
@@ -395,51 +443,116 @@ export default function SaranKostPage() {
 
   const dataTersaring = useMemo(() => {
     const normalized = String(tipeKost || '').trim().toLowerCase();
+    let filtered = alternatif;
+
     if (tipeKost === 'Putri' || normalized === 'putri') {
-      return alternatif.filter(
+      filtered = alternatif.filter(
         (k) => String(k.jenis_kost || '').trim().toLowerCase() === 'putri'
       );
-    }
-    if (tipeKost === 'Putra' || normalized === 'putra') {
-      return alternatif.filter(
+    } else if (tipeKost === 'Putra' || normalized === 'putra') {
+      filtered = alternatif.filter(
         (k) => String(k.jenis_kost || '').trim().toLowerCase() === 'putra'
       );
-    }
-    if (tipeKost === 'Campur' || normalized === 'campur') {
-      return alternatif.filter(
+    } else if (tipeKost === 'Campur' || normalized === 'campur') {
+      filtered = alternatif.filter(
         (k) => String(k.jenis_kost || '').trim().toLowerCase() === 'campur'
       );
-    }
-    if (normalized === 'putra/campur' || normalized === 'putra / campur') {
+    } else if (normalized === 'putra/campur' || normalized === 'putra / campur') {
       if (hasKostPutra) {
-        return alternatif.filter(
+        filtered = alternatif.filter(
           (k) => String(k.jenis_kost || '').trim().toLowerCase() === 'putra'
         );
+      } else {
+        filtered = alternatif.filter(
+          (k) => String(k.jenis_kost || '').trim().toLowerCase() === 'campur'
+        );
       }
-      return alternatif.filter(
-        (k) => String(k.jenis_kost || '').trim().toLowerCase() === 'campur'
-      );
     }
-    return alternatif;
-  }, [alternatif, tipeKost, hasKostPutra]);
+
+    // Pastikan skor nilai_kriteria untuk kriteria tambahan berbasis item (C6+) selalu sinkron
+    return filtered.map((kost) => {
+      const nilaiKriteriaSync = { ...parseJsonObject(kost.nilai_kriteria) };
+      daftarKriteriaAktif.forEach((crit) => {
+        if (
+          !['C1', 'C2', 'C3', 'C4', 'C5'].includes(crit.kode) &&
+          crit.daftarItem &&
+          crit.daftarItem.length > 0
+        ) {
+          nilaiKriteriaSync[crit.kode] = getItemAktifKost(kost, crit).length;
+        }
+      });
+      return {
+        ...kost,
+        nilai_kriteria: nilaiKriteriaSync,
+      };
+    });
+  }, [alternatif, tipeKost, hasKostPutra, daftarKriteriaAktif, getItemAktifKost]);
 
   const hasilRanking = useMemo(() => {
     return hitungSAW(dataTersaring, daftarKriteriaAktif, bobotDesimal);
   }, [dataTersaring, daftarKriteriaAktif, bobotDesimal]);
 
-  const hasilUjiBobot = useMemo(() => {
-    if (daftarKriteriaAktif.length === 0) return [];
-    const bobotSimulasi = {};
-    if (daftarKriteriaAktif.length === 1) {
-      bobotSimulasi[daftarKriteriaAktif[0].kode] = 1;
-    } else {
-      const sisa = 0.6 / (daftarKriteriaAktif.length - 1);
-      daftarKriteriaAktif.forEach((c, idx) => {
-        bobotSimulasi[c.kode] = idx === 0 ? 0.4 : sisa;
-      });
+  const juara = hasilRanking[0];
+
+  const simpanSesiPengguna = useCallback(async () => {
+    if (isSavingLogRef.current) return;
+
+    const bobotAktif = {};
+    daftarKriteriaAktif.forEach((c) => {
+      bobotAktif[c.kode] = Number(bobotPersen[c.kode] ?? 0);
+    });
+
+    const skorRaw = juara ? Number(juara.skor_akhir ?? 0) : 0;
+    const skorTertinggi = Number.isFinite(skorRaw) ? Number(skorRaw.toFixed(4)) : 0;
+
+    const payload = {
+      nama_mahasiswa: 'Anonim',
+      preferensi_bobot: bobotAktif,
+      kost_terpilih_id: juara?.id || null,
+      skor_tertinggi: skorTertinggi,
+    };
+
+    const signature = JSON.stringify({ tipeKost, ...payload });
+    if (lastSavedSignatureRef.current === signature) return;
+
+    lastSavedSignatureRef.current = signature;
+    isSavingLogRef.current = true;
+    setSaveLogError('');
+
+    try {
+      console.log('Mencoba simpan sesi_pengguna...', payload);
+      const { data, error } = await supabase
+        .from('sesi_pengguna')
+        .insert([payload])
+        .select();
+
+      if (error) {
+        console.error('GAGAL simpan sesi_pengguna:', error);
+        setSaveLogError(error.message || 'Gagal menyimpan sesi pengguna ke Supabase.');
+        lastSavedSignatureRef.current = '';
+      } else {
+        console.log('BERHASIL simpan sesi_pengguna:', data);
+        setSaveLogError('');
+      }
+    } catch (err) {
+      console.error('ERROR tak terduga saat simpan sesi_pengguna:', err);
+      setSaveLogError(err?.message || 'Terjadi error tak terduga saat menyimpan sesi.');
+      lastSavedSignatureRef.current = '';
+    } finally {
+      isSavingLogRef.current = false;
     }
-    return hitungSAW(dataTersaring, daftarKriteriaAktif, bobotSimulasi);
-  }, [dataTersaring, daftarKriteriaAktif]);
+  }, [daftarKriteriaAktif, bobotPersen, tipeKost, juara]);
+
+  const handleKePrioritas = () => {
+    lastSavedSignatureRef.current = '';
+    setSaveLogError('');
+    setStep('prioritas');
+  };
+
+  const handleLihatHasil = () => {
+    setStep('hasil');
+    simpanSesiPengguna();
+  };
 
   useEffect(() => {
     if (hasilRanking.length >= 2) {
@@ -555,13 +668,22 @@ export default function SaranKostPage() {
     return teksUnggul + catatanHarga;
   };
 
-  const juara = hasilRanking[0];
   const comparePair = selectedCompareIds
     .map((id) => hasilRanking.find((k) => k.id === id))
     .filter(Boolean);
 
   const kriteriaItemList = useMemo(
     () => daftarKriteriaAktif.filter((c) => c.daftarItem && c.daftarItem.length > 0),
+    [daftarKriteriaAktif]
+  );
+
+  const kriteriaAngkaTambahan = useMemo(
+    () =>
+      daftarKriteriaAktif.filter(
+        (c) =>
+          !['C1', 'C2', 'C3', 'C4', 'C5'].includes(c.kode) &&
+          (!c.daftarItem || c.daftarItem.length === 0)
+      ),
     [daftarKriteriaAktif]
   );
 
@@ -573,7 +695,6 @@ export default function SaranKostPage() {
         isLanding ? 'bg-[#ECE4D3]' : 'bg-[#ECEFE3]'
       }`}
     >
-      {/* Animasi CSS murni — langsung aktif tanpa install paket tambahan */}
       <style>{`
         @keyframes dialogNaikTurun {
           0%, 100% { transform: translateY(0px); }
@@ -636,9 +757,7 @@ export default function SaranKostPage() {
             </div>
           )}
 
-          {/* HERO FULL-BLEED: Langit menyambung halus ke ilustrasi & tanah krem tanpa kotak/garis potong */}
           <section className="relative w-full bg-[#D4EDFA]">
-            {/* Header Asli di Atas Langit */}
             <header className="relative z-30 mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pt-5 sm:px-8 sm:pt-6">
               <button
                 type="button"
@@ -663,7 +782,6 @@ export default function SaranKostPage() {
               </Link>
             </header>
 
-            {/* Teks Hero + Tombol Mulai Cari Kost */}
             <div className="relative z-20 mx-auto max-w-6xl px-4 pt-6 pb-4 sm:px-8 md:pointer-events-none md:absolute md:inset-x-0 md:top-20 md:pt-4 lg:top-24">
               <div className="md:pointer-events-auto md:max-w-[44%]">
                 <h1 className="text-3xl font-extrabold leading-[1.1] tracking-tight text-[#183626] sm:text-4xl lg:text-[48px]">
@@ -676,7 +794,7 @@ export default function SaranKostPage() {
                 <div className="mt-5">
                   <button
                     type="button"
-                    onClick={() => setStep('prioritas')}
+                    onClick={handleKePrioritas}
                     className="cursor-pointer rounded-full border-2 border-[#183626] bg-[#F7D02C] px-7 py-2.5 text-xs font-extrabold text-[#183626] shadow-[0_4px_0_#183626] transition hover:brightness-95 active:translate-y-[2px] active:shadow-[0_2px_0_#183626] sm:px-8 sm:py-3 sm:text-sm"
                   >
                     Mulai cari kost
@@ -685,7 +803,6 @@ export default function SaranKostPage() {
               </div>
             </div>
 
-            {/* Kanvas Ilustrasi Polos 16:9 + Gerak Halus + Balon Dialog Naik-Turun */}
             <div className="relative w-full overflow-hidden md:-mt-14 lg:-mt-16">
               {sceneSrc ? (
                 <img
@@ -700,11 +817,9 @@ export default function SaranKostPage() {
                 </div>
               )}
 
-              {/* Gradasi halus di pinggir atas (HP) & bawah agar menyatu 100% dengan latar #ECE4D3 */}
               <div className="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-[#D4EDFA] to-transparent md:hidden" />
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-b from-transparent to-[#ECE4D3] sm:h-14" />
 
-              {/* Awan lembut & kilau bintang bergerak */}
               <span
                 aria-hidden="true"
                 className="anim-awan-1 pointer-events-none absolute top-[14%] left-[44%] h-[3%] w-[7%] rounded-full bg-white/75 blur-[1px]"
@@ -716,7 +831,6 @@ export default function SaranKostPage() {
                 ✦
               </span>
 
-              {/* Balon Dialog 1 (Animasi Naik-Turun di Atas Mahasiswa Kiri) */}
               <div className="anim-dialog-1 pointer-events-none absolute top-[35%] left-[34%] z-10 sm:top-[37%] sm:left-[38%]">
                 <div className="relative rounded-2xl border-2 border-[#183626] bg-white px-2.5 py-1 text-[9px] font-extrabold text-[#183626] shadow-[0_3px_0_#183626] sm:px-3.5 sm:py-1.5 sm:text-xs">
                   Cari kost dekat kampus?
@@ -727,7 +841,6 @@ export default function SaranKostPage() {
                 </div>
               </div>
 
-              {/* Balon Dialog 2 (Animasi Naik-Turun Bergantian di Atas Mahasiswi Kanan) */}
               <div className="anim-dialog-2 pointer-events-none absolute top-[25%] left-[57%] z-10 sm:top-[30%] sm:left-[58%]">
                 <div className="relative rounded-2xl border-2 border-[#183626] bg-[#FFFDF4] px-2.5 py-1 text-[9px] font-extrabold text-[#183626] shadow-[0_3px_0_#183626] sm:px-3.5 sm:py-1.5 sm:text-xs">
                   Cek SaranKost aja!
@@ -740,7 +853,6 @@ export default function SaranKostPage() {
             </div>
           </section>
 
-          {/* BAGIAN BAWAH MENYATU LANGSUNG DI ATAS WARNA TANAH (#ECE4D3) */}
           <section className="mx-auto max-w-6xl px-4 pt-4 pb-10 sm:px-8 sm:pt-6">
             <h2 className="text-xl font-extrabold text-[#183626] sm:text-2xl">
               Cara kerjanya
@@ -814,7 +926,6 @@ export default function SaranKostPage() {
               </div>
             </div>
 
-            {/* Footer + Ajakan Pemilik Kost & Kontak Admin WA */}
             <footer className="mt-8 flex flex-col items-center gap-3 text-center">
               <div className="flex flex-col items-center gap-2.5 rounded-2xl border-2 border-[#183626] bg-white/80 px-5 py-4 shadow-[0_3px_0_#1B5E3A] sm:flex-row sm:gap-4 sm:text-left">
                 <p className="text-xs leading-relaxed text-[#183626]">
@@ -872,7 +983,15 @@ export default function SaranKostPage() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setStep(tab.id)}
+                  onClick={() => {
+                    if (tab.id === 'hasil') {
+                      handleLihatHasil();
+                    } else if (tab.id === 'prioritas') {
+                      handleKePrioritas();
+                    } else {
+                      setStep(tab.id);
+                    }
+                  }}
                   className={`rounded-full border-2 border-[#183626] px-5 py-1.5 text-xs font-bold transition ${
                     aktif
                       ? 'bg-[#F7D02C] text-[#183626]'
@@ -888,6 +1007,12 @@ export default function SaranKostPage() {
           {errorMsg && (
             <div className="mt-6 rounded-2xl border-2 border-red-600 bg-red-50 p-4 text-xs font-medium text-red-800">
               Gagal memuat data Supabase: {errorMsg}
+            </div>
+          )}
+
+          {saveLogError && (
+            <div className="mt-4 rounded-2xl border-2 border-red-600 bg-red-50 p-4 text-xs font-medium text-red-800">
+              Gagal menyimpan sesi ke tabel <b>sesi_pengguna</b>: {saveLogError}
             </div>
           )}
 
@@ -1001,7 +1126,7 @@ export default function SaranKostPage() {
                   Kembali
                 </button>
                 <button
-                  onClick={() => setStep('hasil')}
+                  onClick={handleLihatHasil}
                   className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-7 py-2.5 text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#1B5E3A]"
                 >
                   Lihat hasil
@@ -1227,6 +1352,20 @@ export default function SaranKostPage() {
                                     </p>
                                   );
                                 })}
+
+                                {kriteriaAngkaTambahan.map((critAngka) => {
+                                  const val = kost?.nilai_mentah?.[critAngka.kode];
+                                  if (val === undefined || val === null) return null;
+                                  return (
+                                    <p
+                                      key={critAngka.kode}
+                                      className="mt-1 text-[11px] text-[#4A5D52]"
+                                    >
+                                      <b>{critAngka.namaTampil}:</b>{' '}
+                                      {formatNilaiMentahKriteria(kost, critAngka)}
+                                    </p>
+                                  );
+                                })}
                               </div>
                             </div>
 
@@ -1282,10 +1421,11 @@ export default function SaranKostPage() {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h3 className="text-sm font-extrabold text-[#183626]">
-                          Detail perhitungan SAW & uji bobot
+                          Rekomendasi ini dihitung menggunakan metode Simple Additive Weighting.
+                          Silahkan tekan tombol di bawah jika kamu ingin lihat detail perhitungan SAW
                         </h3>
                         <p className="text-xs text-[#4A5D52]">
-                          Lihat data mentah, konversi skala kecocokan (1–5), normalisasi (R), dan pengujian bobot.
+                          Lihat data mentah, konversi skala kecocokan (1–5), serta normalisasi (R) dan nilai akhir (V).
                         </p>
                       </div>
                       <button
@@ -1405,16 +1545,11 @@ export default function SaranKostPage() {
                           </div>
                         </div>
 
-                        {hasilUjiBobot.length > 0 && (
-                          <div>
-                            <h4 className="font-extrabold text-[#183626]">
-                              4. Uji bobot alternatif (40% kriteria pertama, sisanya rata)
-                            </h4>
-                            <p className="mt-1 text-[#4A5D52]">
-                              Peringkat teratas pada skenario uji bobot ini:{' '}
-                              <b className="text-[#183626]">{hasilUjiBobot[0]?.nama_kost}</b> (
-                              {format4Desimal(hasilUjiBobot[0]?.skor_akhir)}).
-                            </p>
+                        {juara && (
+                          <div className="rounded-xl border border-[#183626] bg-[#DCEAD7] px-4 py-3 text-xs text-[#183626]">
+                            <b>Kesimpulan:</b> Berdasarkan prioritas yang kamu pilih,{' '}
+                            <b>{juara.nama_kost}</b> menempati peringkat pertama dengan nilai akhir tertinggi sebesar{' '}
+                            <b>{format4Desimal(juara.skor_akhir)}</b>.
                           </div>
                         )}
                       </div>
@@ -1424,7 +1559,7 @@ export default function SaranKostPage() {
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                     <button
                       type="button"
-                      onClick={() => setStep('prioritas')}
+                      onClick={handleKePrioritas}
                       className="rounded-full border-2 border-[#183626] bg-white px-6 py-2 text-xs font-bold text-[#183626] hover:bg-slate-100"
                     >
                       Ubah prioritas
@@ -1603,7 +1738,7 @@ export default function SaranKostPage() {
 
                   <div>
                     <button
-                      onClick={() => setStep('prioritas')}
+                      onClick={handleKePrioritas}
                       className="rounded-full border-2 border-[#183626] bg-white px-6 py-2 text-xs font-bold text-[#183626] hover:bg-slate-100"
                     >
                       Ubah prioritas
