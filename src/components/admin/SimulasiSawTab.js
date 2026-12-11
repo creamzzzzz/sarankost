@@ -165,6 +165,56 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
     setMounted(true);
   }, []);
 
+  // Bangun daftar tombol jenis kost secara dinamis berdasarkan data yang tersedia di alternatif
+  const daftarKelompokTersedia = useMemo(() => {
+    const urutanBaku = ['Putri', 'Putra', 'Campur'];
+    const ditemukan = new Map();
+
+    (alternatif || []).forEach((k) => {
+      const raw = String(k.jenis_kost || '').trim();
+      if (!raw) return;
+      const lower = raw.toLowerCase();
+      if (lower === 'putri') ditemukan.set('putri', 'Putri');
+      else if (lower === 'putra') ditemukan.set('putra', 'Putra');
+      else if (lower === 'campur') ditemukan.set('campur', 'Campur');
+      else if (!ditemukan.has(lower)) ditemukan.set(lower, raw);
+    });
+
+    const hasil = [];
+    urutanBaku.forEach((label) => {
+      const key = label.toLowerCase();
+      if (ditemukan.has(key)) {
+        hasil.push(ditemukan.get(key));
+        ditemukan.delete(key);
+      }
+    });
+
+    // Sertakan jenis kost lain jika ada di luar 3 kategori standar
+    ditemukan.forEach((label) => hasil.push(label));
+
+    if (hasil.length > 1) {
+      hasil.push('Semua');
+    } else if (hasil.length === 0) {
+      hasil.push('Semua');
+    }
+
+    return hasil;
+  }, [alternatif]);
+
+  // Pastikan filter aktif selalu valid jika data alternatif berubah
+  useEffect(() => {
+    if (
+      daftarKelompokTersedia.length > 0 &&
+      !daftarKelompokTersedia.includes(kelompokFilter)
+    ) {
+      setKelompokFilter(daftarKelompokTersedia[0]);
+    }
+  }, [daftarKelompokTersedia, kelompokFilter]);
+
+  const filterAktif = daftarKelompokTersedia.includes(kelompokFilter)
+    ? kelompokFilter
+    : daftarKelompokTersedia[0] || 'Semua';
+
   // Ambil riwayat preferensi pengguna dari tabel sesi_pengguna di Supabase jika tidak dikirim via props
   useEffect(() => {
     if (Array.isArray(logPencarian)) {
@@ -283,18 +333,14 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
   }, [kriteria, bobotPersen]);
 
   const alternatifKelompok = useMemo(() => {
-    if (kelompokFilter === 'Putri') {
-      return alternatif.filter(
-        (k) => String(k.jenis_kost || '').trim().toLowerCase() === 'putri'
-      );
+    if (filterAktif === 'Semua') {
+      return alternatif;
     }
-    if (kelompokFilter === 'Putra/Campur') {
-      return alternatif.filter((k) =>
-        ['putra', 'campur'].includes(String(k.jenis_kost || '').trim().toLowerCase())
-      );
-    }
-    return alternatif;
-  }, [alternatif, kelompokFilter]);
+    const targetLower = String(filterAktif).trim().toLowerCase();
+    return alternatif.filter(
+      (k) => String(k.jenis_kost || '').trim().toLowerCase() === targetLower
+    );
+  }, [alternatif, filterAktif]);
 
   const hasilSAW = useMemo(() => {
     if (alternatifKelompok.length === 0 || kriteriaEnriched.length === 0) return [];
@@ -343,13 +389,13 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {['Putri', 'Putra/Campur', 'Semua'].map((opsi) => (
+          {daftarKelompokTersedia.map((opsi) => (
             <button
               key={opsi}
               type="button"
               onClick={() => setKelompokFilter(opsi)}
               className={`rounded-full border border-[#183626] px-4 py-1 text-xs font-extrabold transition ${
-                kelompokFilter === opsi
+                filterAktif === opsi
                   ? 'bg-[#F7D02C] text-[#183626]'
                   : 'bg-white text-[#183626] hover:bg-slate-100'
               }`}
@@ -431,7 +477,7 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
         <div className="space-y-5 lg:col-span-7">
           {hasilSAW.length === 0 ? (
             <div className="rounded-2xl border-2 border-[#183626] bg-white p-6 text-center text-xs font-semibold text-[#4A5D52] shadow-[0_4px_0_#1B5E3A]">
-              Belum ada data alternatif pada kelompok <b>{kelompokFilter}</b>.
+              Belum ada data alternatif pada kelompok <b>{filterAktif}</b>.
             </div>
           ) : (
             <>
@@ -525,7 +571,7 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
               {/* 3. Skor Akhir dan Peringkat (V) */}
               <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
                 <h3 className="text-sm font-extrabold text-[#183626]">
-                  3. Skor akhir dan peringkat (V) — {kelompokFilter}
+                  3. Skor akhir dan peringkat (V) — {filterAktif}
                 </h3>
                 <table className="mt-3 w-full text-left text-xs">
                   <thead>
