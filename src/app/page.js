@@ -18,9 +18,9 @@ const STORAGE_FASILITAS_KEY = 'pilihkost_daftar_fasilitas_v1';
 const STORAGE_ITEM_MAP_KEY = 'pilihkost_daftar_item_kriteria_v1';
 
 const SCENE_CANDIDATES = [
+  '/beranda-scene.png',
   '/beranda-scene.jpg',
   '/beranda-scene.jpeg',
-  '/beranda-scene.png',
   '/beranda-scene.webp',
 ];
 
@@ -150,6 +150,7 @@ export default function SaranKostPage() {
 
   const lastSavedSignatureRef = useRef('');
   const isSavingLogRef = useRef(false);
+  const sceneImgRef = useRef(null);
 
   const [lightbox, setLightbox] = useState({
     open: false,
@@ -159,6 +160,19 @@ export default function SaranKostPage() {
   });
 
   const sceneSrc = sceneIdx < SCENE_CANDIDATES.length ? SCENE_CANDIDATES[sceneIdx] : null;
+
+  const handleSceneError = useCallback((failedIdx) => {
+    setSceneIdx((prev) => (prev === failedIdx ? prev + 1 : prev));
+  }, []);
+
+  // Tangkap gambar background yang gagal muat sebelum React selesai aktif (hydration)
+  useEffect(() => {
+    if (step !== 'landing' || !sceneSrc) return;
+    const img = sceneImgRef.current;
+    if (img && img.complete && img.naturalWidth === 0) {
+      handleSceneError(sceneIdx);
+    }
+  }, [step, sceneSrc, sceneIdx, handleSceneError]);
 
   const fetchData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -803,16 +817,18 @@ export default function SaranKostPage() {
               </div>
             </div>
 
-            <div className="relative w-full overflow-hidden md:-mt-14 lg:-mt-16">
+            <div className="relative w-full min-h-[220px] overflow-hidden bg-[#D4EDFA] sm:min-h-[360px] md:-mt-14 md:min-h-[500px] lg:-mt-16 lg:min-h-[560px]">
               {sceneSrc ? (
                 <img
+                  key={sceneSrc}
+                  ref={sceneImgRef}
                   src={sceneSrc}
                   alt="Ilustrasi mahasiswa mencari kost sekitar Universitas Katolik De La Salle Manado"
-                  onError={() => setSceneIdx((prev) => prev + 1)}
+                  onError={() => handleSceneError(sceneIdx)}
                   className="anim-ilustrasi-hidup block h-auto w-full select-none"
                 />
               ) : (
-                <div className="flex h-64 items-center justify-center bg-[#D4EDFA]">
+                <div className="flex h-64 items-center justify-center bg-[#D4EDFA] md:h-[520px]">
                   <IlustrasiKamar className="h-44 w-72" />
                 </div>
               )}
