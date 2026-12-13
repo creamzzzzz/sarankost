@@ -572,66 +572,66 @@ export default function LaporanEksporTab({
       </div>
 
       {/* Pratinjau Dokumen Laporan */}
-      <div className="rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A] print:border-0 print:p-0 print:shadow-none">
+      <div className="rounded-2xl border-2 border-[#183626] bg-white p-4 sm:p-5 shadow-[0_4px_0_#1B5E3A] print:border-0 print:p-0 print:shadow-none">
         <p className="text-xs font-extrabold text-[#183626] print:hidden">
           Pratinjau laporan yang akan dicetak
         </p>
 
-        <div className="mt-3 rounded-xl border border-slate-200 bg-white p-5 print:mt-0 print:border-0 print:p-0">
+        <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 print:mt-0 print:border-0 print:p-0">
           {/* Kop Laporan */}
           <div className="border-b border-slate-200 pb-3">
             <h2 className="text-base font-extrabold text-[#183626]">
               SaranKost — Laporan Rekapitulasi Data Alternatif Kost
             </h2>
-            <p className="mt-1 text-xs text-[#4A5D52]">
+            <p className="mt-1 text-xs leading-relaxed text-[#4A5D52]">
               Tanggal cetak: <b>{tanggalCetak}</b> · Kelompok: <b>{kelompokFilter}</b> · Total kost:{' '}
               <b>{ringkasan.total}</b> · Total pencarian mahasiswa: <b>{totalSesiPengguna} sesi</b>
             </p>
           </div>
 
           {/* Ringkasan Eksekutif */}
-          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-[#F6F6EE] p-3">
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4">
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-[#F6F6EE] p-3.5">
               <p className="text-[11px] font-bold text-[#4A5D52]">Komposisi kost</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#183626]">
+              <p className="mt-0.5 break-words text-sm font-extrabold leading-snug text-[#183626]">
                 {ringkasan.total} kost aktif
               </p>
-              <p className="mt-0.5 text-[10px] text-[#5C6F64]">
+              <p className="mt-1 break-words text-[10px] leading-snug text-[#5C6F64]">
                 Putri: {ringkasan.jumlahPutri} · Campur: {ringkasan.jumlahCampur}
                 {ringkasan.jumlahPutra > 0 ? ` · Putra: ${ringkasan.jumlahPutra}` : ''}
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-[#F6F6EE] p-3">
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-[#F6F6EE] p-3.5">
               <p className="text-[11px] font-bold text-[#4A5D52]">Rata-rata harga sewa</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#183626]">
+              <p className="mt-0.5 break-words text-sm font-extrabold leading-snug text-[#183626]">
                 {ringkasan.rataHarga > 0 ? `${formatRupiah(ringkasan.rataHarga)}/bln` : '-'}
               </p>
-              <p className="mt-0.5 text-[10px] text-[#5C6F64]">
+              <p className="mt-1 break-words text-[10px] leading-snug text-[#5C6F64]">
                 {ringkasan.minHarga > 0
                   ? `${formatRupiah(ringkasan.minHarga)} – ${formatRupiah(ringkasan.maxHarga)}`
                   : 'Belum ada data harga'}
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-[#F6F6EE] p-3">
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-[#F6F6EE] p-3.5">
               <p className="text-[11px] font-bold text-[#4A5D52]">Rata-rata jarak kampus</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#183626]">
+              <p className="mt-0.5 break-words text-sm font-extrabold leading-snug text-[#183626]">
                 {ringkasan.rataJarak > 0 ? `${ringkasan.rataJarak} meter` : '-'}
               </p>
-              <p className="mt-0.5 text-[10px] text-[#5C6F64]">
+              <p className="mt-1 break-words text-[10px] leading-snug text-[#5C6F64]">
                 {ringkasan.minJarak > 0
                   ? `Terdekat ${ringkasan.minJarak} m · Terjauh ${ringkasan.maxJarak} m`
                   : 'Belum ada data jarak'}
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-[#F6F6EE] p-3">
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-[#F6F6EE] p-3.5">
               <p className="text-[11px] font-bold text-[#4A5D52]">Kelengkapan profil kost</p>
-              <p className="mt-0.5 text-sm font-extrabold text-[#183626]">
+              <p className="mt-0.5 break-words text-sm font-extrabold leading-snug text-[#183626]">
                 {ringkasan.lengkapSemua} dari {ringkasan.total} lengkap
               </p>
-              <p className="mt-0.5 text-[10px] text-[#5C6F64]">
+              <p className="mt-1 break-words text-[10px] leading-snug text-[#5C6F64]">
                 WA, Google Maps, &amp; foto kamar
               </p>
             </div>

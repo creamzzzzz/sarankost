@@ -541,15 +541,15 @@ export default function KriteriaTab({ kriteria = [], onRefresh }) {
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         {/* Tabel Daftar Kriteria */}
-        <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A] lg:col-span-8">
-          <table className="w-full text-left text-xs">
+        <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-4 sm:p-5 shadow-[0_4px_0_#1B5E3A] lg:col-span-8">
+          <table className="w-full min-w-[600px] text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-[#183626]">
-                <th className="py-2.5 font-extrabold">Kode</th>
-                <th className="py-2.5 font-extrabold">Nama</th>
-                <th className="py-2.5 font-extrabold">Jenis</th>
-                <th className="py-2.5 font-extrabold">Satuan</th>
-                <th className="py-2.5 font-extrabold">Aksi</th>
+                <th className="py-2.5 pr-4 pl-0 font-extrabold whitespace-nowrap">Kode</th>
+                <th className="px-3 py-2.5 font-extrabold whitespace-nowrap">Nama</th>
+                <th className="px-3 py-2.5 font-extrabold whitespace-nowrap">Jenis</th>
+                <th className="px-3 py-2.5 font-extrabold whitespace-nowrap">Satuan</th>
+                <th className="py-2.5 pl-3 pr-0 font-extrabold whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
@@ -567,27 +567,33 @@ export default function KriteriaTab({ kriteria = [], onRefresh }) {
                     key={k.id}
                     className={editingId === k.id ? 'bg-[#F7D02C]/15' : undefined}
                   >
-                    <td className="py-3 font-extrabold text-[#183626]">{displayKode}</td>
-                    <td className="py-3 font-medium text-[#183626]">
-                      <div>{k.nama || k.nama_kriteria}</div>
+                    <td className="py-3 pr-4 pl-0 font-extrabold text-[#183626] whitespace-nowrap align-middle">
+                      {displayKode}
+                    </td>
+                    <td className="px-3 py-3 min-w-[160px] font-medium text-[#183626] align-middle">
+                      <div className="font-semibold leading-snug">
+                        {k.nama || k.nama_kriteria}
+                      </div>
                       {punyaRincian && (
-                        <span className="mt-0.5 inline-block text-[10px] font-bold text-[#1B5E3A]">
+                        <span className="mt-0.5 inline-block text-[10px] font-bold text-[#1B5E3A] whitespace-nowrap">
                           {daftarItem.length} rincian item
                         </span>
                       )}
                     </td>
-                    <td className="py-3">
+                    <td className="px-3 py-3 whitespace-nowrap align-middle">
                       <span
-                        className={`rounded-full px-3 py-0.5 text-[11px] font-extrabold text-[#183626] ${
+                        className={`inline-block rounded-full px-3 py-0.5 text-[11px] font-extrabold text-[#183626] ${
                           isCost ? 'bg-[#F7D02C]' : 'bg-[#DCEAD7]'
                         }`}
                       >
                         {isCost ? 'Cost' : 'Benefit'}
                       </span>
                     </td>
-                    <td className="py-3">{satuanTampil}</td>
-                    <td className="py-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                    <td className="px-3 py-3 whitespace-nowrap align-middle">
+                      {satuanTampil}
+                    </td>
+                    <td className="py-3 pl-3 pr-0 whitespace-nowrap align-middle">
+                      <div className="flex items-center gap-2">
                         {punyaRincian && (
                           <button
                             type="button"
@@ -725,26 +731,18 @@ export default function KriteriaTab({ kriteria = [], onRefresh }) {
               <label className="block text-xs font-extrabold text-[#183626]">
                 Cara ukur atau satuan
               </label>
-              <input
-                type="text"
-                readOnly={berbasisItem}
-                placeholder={
-                  berbasisItem ? 'Otomatis mengikuti jumlah rincian' : 'mis. Rupiah, meter, skor 1–5'
-                }
-                value={satuan}
-                onChange={(e) => {
-                  if (!berbasisItem) setSatuan(e.target.value);
-                }}
-                className={`mt-1 w-full rounded-full border border-[#183626] px-3.5 py-1.5 text-xs focus:outline-none ${
-                  berbasisItem
-                    ? 'cursor-not-allowed bg-[#F6F6EE] font-bold text-[#4A5D52]'
-                    : 'bg-white focus:ring-2 focus:ring-[#F7D02C]'
-                }`}
-              />
-              {berbasisItem && (
-                <p className="mt-1 text-[10px] font-semibold text-[#1B5E3A]">
-                  Satuan otomatis menyesuaikan total item di kotak daftar rincian bawah.
+              {berbasisItem ? (
+                <p className="mt-1 text-xs font-semibold text-[#1B5E3A]">
+                  Otomatis menyesuaikan total item di kotak daftar rincian bawah ({satuan || 'skor 0–1'}).
                 </p>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="mis. Rupiah, meter, skor 1–5"
+                  value={satuan}
+                  onChange={(e) => setSatuan(e.target.value)}
+                  className="mt-1 w-full rounded-full border border-[#183626] bg-white px-3.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#F7D02C]"
+                />
               )}
             </div>
 

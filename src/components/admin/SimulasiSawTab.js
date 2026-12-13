@@ -157,7 +157,7 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
   const [logsDb, setLogsDb] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [localItemMap, setLocalItemMap] = useState({});
-  const [bobotPersen, setBobotPersen] = useState(() =>
+  const [bobotManual, setBobotManual] = useState(() =>
     hitungRataRataPengguna(kriteria, Array.isArray(logPencarian) ? logPencarian : []).bobot
   );
 
@@ -189,7 +189,6 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
       }
     });
 
-    // Sertakan jenis kost lain jika ada di luar 3 kategori standar
     ditemukan.forEach((label) => hasil.push(label));
 
     if (hasil.length > 1) {
@@ -201,7 +200,6 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
     return hasil;
   }, [alternatif]);
 
-  // Pastikan filter aktif selalu valid jika data alternatif berubah
   useEffect(() => {
     if (
       daftarKelompokTersedia.length > 0 &&
@@ -265,9 +263,9 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
 
   useEffect(() => {
     if (modeBobot === 'rata_rata') {
-      setBobotPersen(hasilRataRata.bobot);
+      setBobotManual(hasilRataRata.bobot);
     } else {
-      setBobotPersen((prev) => {
+      setBobotManual((prev) => {
         const updated = {};
         kriteria.forEach((k) => {
           updated[k.kode] = prev[k.kode] ?? hasilRataRata.bobot[k.kode] ?? 0;
@@ -276,6 +274,9 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
       });
     }
   }, [kriteria, modeBobot, hasilRataRata]);
+
+  // Pada mode rata-rata, bobot langsung diambil dari hasil perhitungan sistem (terkunci & akurat)
+  const bobotAktif = modeBobot === 'rata_rata' ? hasilRataRata.bobot : bobotManual;
 
   const kriteriaEnriched = useMemo(() => {
     return (kriteria || []).map((c, idx) => {
@@ -310,27 +311,35 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
   const handlePilihMode = (mode) => {
     setModeBobot(mode);
     if (mode === 'rata_rata') {
-      setBobotPersen(hasilRataRata.bobot);
+      setBobotManual(hasilRataRata.bobot);
+    } else {
+      setBobotManual((prev) => {
+        const updated = {};
+        kriteria.forEach((k) => {
+          updated[k.kode] = prev[k.kode] ?? hasilRataRata.bobot[k.kode] ?? 0;
+        });
+        return updated;
+      });
     }
   };
 
   const handleSliderChange = (kode, val) => {
-    setModeBobot('manual');
-    setBobotPersen((prev) => ({ ...prev, [kode]: Number(val) }));
+    if (modeBobot !== 'manual') return;
+    setBobotManual((prev) => ({ ...prev, [kode]: Number(val) }));
   };
 
   const totalPersen = useMemo(() => {
-    return kriteria.reduce((sum, k) => sum + Number(bobotPersen[k.kode] || 0), 0);
-  }, [kriteria, bobotPersen]);
+    return kriteria.reduce((sum, k) => sum + Number(bobotAktif[k.kode] || 0), 0);
+  }, [kriteria, bobotAktif]);
 
   const bobotDesimal = useMemo(() => {
     const obj = {};
     kriteria.forEach((k) => {
       const kodeUpper = String(k.kode || '').toUpperCase();
-      obj[kodeUpper] = Number(bobotPersen[k.kode] || 0) / 100;
+      obj[kodeUpper] = Number(bobotAktif[k.kode] || 0) / 100;
     });
     return obj;
-  }, [kriteria, bobotPersen]);
+  }, [kriteria, bobotAktif]);
 
   const alternatifKelompok = useMemo(() => {
     if (filterAktif === 'Semua') {
@@ -436,30 +445,50 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
               ? loadingLogs
                 ? 'Menghitung rata-rata dari riwayat sesi pengguna...'
                 : hasilRataRata.jumlahSesi > 0
-                ? `Menggunakan rata-rata dari ${hasilRataRata.jumlahSesi} sesi pengguna.`
-                : 'Belum ada riwayat sesi pengguna; menampilkan bobot bawaan sementara.'
-              : 'Geser slider di bawah untuk mengatur persentase bobot tiap kriteria.'}
+                ? `Dihitung otomatis oleh sistem dari rata-rata ${hasilRataRata.jumlahSesi} sesi pengguna (tidak dapat digeser). Pilih "Bobot manual" untuk simulasi bebas.`
+                : 'Belum ada riwayat sesi pengguna; menampilkan bobot bawaan sistem secara otomatis (tidak dapat digeser). Pilih "Bobot manual" untuk simulasi bebas.'
+              : 'Geser slider di bawah untuk mencoba simulasi persentase bobot tiap kriteria secara manual.'}
           </p>
 
           <div className="mt-4 space-y-4">
-            {kriteria.map((item, idx) => (
-              <div key={item.id || item.kode}>
-                <div className="flex justify-between text-xs font-extrabold text-[#183626]">
-                  <span>
-                    C{idx + 1} · {item.nama || item.nama_kriteria} —{' '}
-                    {bobotPersen[item.kode] ?? 0}%
-                  </span>
+            {kriteria.map((item, idx) => {
+              const nilaiPersen = bobotAktif[item.kode] ?? 0;
+              return (
+                <div key={item.id || item.kode}>
+                  <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#183626]">
+                    <span>
+                      C{idx + 1} · {item.nama || item.nama_kriteria} — {nilaiPersen}%
+                    </span>
+                    {modeBobot === 'rata_rata' && (
+                      <span className="shrink-0 rounded-full bg-[#DCEAD7] px-2 py-0.5 text-[10px] font-bold text-[#183626]">
+                        Otomatis
+                      </span>
+                    )}
+                  </div>
+
+                  {modeBobot === 'rata_rata' ? (
+                    <div
+                      aria-readonly="true"
+                      className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-200"
+                    >
+                      <div
+                        className="h-full rounded-full bg-[#1B5E3A] transition-all duration-300"
+                        style={{ width: `${Math.min(100, Math.max(0, nilaiPersen))}%` }}
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={nilaiPersen}
+                      onChange={(e) => handleSliderChange(item.kode, e.target.value)}
+                      className="mt-1.5 w-full cursor-pointer accent-[#1B5E3A]"
+                    />
+                  )}
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={bobotPersen[item.kode] ?? 0}
-                  onChange={(e) => handleSliderChange(item.kode, e.target.value)}
-                  className="mt-1.5 w-full cursor-pointer accent-[#1B5E3A]"
-                />
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="mt-5">
@@ -492,12 +521,12 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
                 <table className="mt-3 w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[#183626]">
-                      <th className="py-2 pr-3 font-extrabold whitespace-nowrap">Alternatif</th>
+                      <th className="py-2 pr-4 font-extrabold whitespace-nowrap">Alternatif</th>
                       {kriteriaEnriched.map((c) => (
                         <th
                           key={c.id || c.kode}
                           title={c.nama || c.nama_kriteria}
-                          className="py-2 pr-3 font-extrabold whitespace-nowrap"
+                          className="py-2 pr-4 font-extrabold whitespace-nowrap"
                         >
                           {c.displayKode}
                         </th>
@@ -510,11 +539,11 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
                       const mentahMap = k.nilai_mentah || {};
                       return (
                         <tr key={k.id}>
-                          <td className="py-2 pr-3 font-semibold text-[#183626] whitespace-nowrap">
+                          <td className="py-2 pr-4 font-semibold text-[#183626] whitespace-nowrap">
                             {k.nama_kost}
                           </td>
                           {kriteriaEnriched.map((c) => (
-                            <td key={c.id || c.kode} className="py-2 pr-3 whitespace-nowrap">
+                            <td key={c.id || c.kode} className="py-2 pr-4 whitespace-nowrap">
                               <span className="font-extrabold text-[#183626]">
                                 {skalaMap[c.kodeUpper] ?? 0}
                               </span>
@@ -539,12 +568,12 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
                 <table className="mt-3 w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[#183626]">
-                      <th className="py-2 pr-3 font-extrabold whitespace-nowrap">Alternatif</th>
+                      <th className="py-2 pr-4 font-extrabold whitespace-nowrap">Alternatif</th>
                       {kriteriaEnriched.map((c) => (
                         <th
                           key={c.id || c.kode}
                           title={c.nama || c.nama_kriteria}
-                          className="py-2 pr-3 font-extrabold whitespace-nowrap"
+                          className="py-2 pr-4 font-extrabold whitespace-nowrap"
                         >
                           {c.displayKode}
                         </th>
@@ -554,11 +583,11 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
                   <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
                     {hasilSAW.map((k) => (
                       <tr key={k.id}>
-                        <td className="py-2 pr-3 font-semibold text-[#183626] whitespace-nowrap">
+                        <td className="py-2 pr-4 font-semibold text-[#183626] whitespace-nowrap">
                           {k.nama_kost}
                         </td>
                         {kriteriaEnriched.map((c) => (
-                          <td key={c.id || c.kode} className="py-2 pr-3 whitespace-nowrap">
+                          <td key={c.id || c.kode} className="py-2 pr-4 whitespace-nowrap">
                             {format4Desimal(k.normalisasi?.[c.kodeUpper] ?? 0)}
                           </td>
                         ))}
@@ -576,18 +605,18 @@ export default function SimulasiSawTab({ alternatif = [], kriteria = [], logPenc
                 <table className="mt-3 w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[#183626]">
-                      <th className="py-2 pr-3 font-extrabold whitespace-nowrap">Peringkat</th>
-                      <th className="py-2 pr-3 font-extrabold whitespace-nowrap">Alternatif</th>
+                      <th className="py-2 pr-4 font-extrabold whitespace-nowrap">Peringkat</th>
+                      <th className="py-2 pr-4 font-extrabold whitespace-nowrap">Alternatif</th>
                       <th className="py-2 font-extrabold whitespace-nowrap">Skor Akhir (V)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
                     {hasilSAW.map((k, idx) => (
                       <tr key={k.id}>
-                        <td className="py-2 pr-3 font-extrabold text-[#183626] whitespace-nowrap">
+                        <td className="py-2 pr-4 font-extrabold text-[#183626] whitespace-nowrap">
                           #{idx + 1}
                         </td>
-                        <td className="py-2 pr-3 font-semibold text-[#183626] whitespace-nowrap">
+                        <td className="py-2 pr-4 font-semibold text-[#183626] whitespace-nowrap">
                           {k.nama_kost}
                         </td>
                         <td className="py-2 font-extrabold text-[#183626] whitespace-nowrap">

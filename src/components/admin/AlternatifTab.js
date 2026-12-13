@@ -558,24 +558,24 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
       )}
 
       {/* Tabel Daftar Alternatif */}
-      <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-        <table className="w-full text-left text-xs">
+      <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-4 sm:p-5 shadow-[0_4px_0_#1B5E3A]">
+        <table className="w-full min-w-[780px] text-left text-xs">
           <thead>
             <tr className="border-b border-slate-200 text-[#183626]">
-              <th className="py-2.5 font-extrabold">Foto</th>
-              <th className="py-2.5 font-extrabold">Nama</th>
-              {showC1 && <th className="py-2.5 font-extrabold">{labelC1}</th>}
-              {showC2 && <th className="py-2.5 font-extrabold">{labelC2}</th>}
-              {showC3 && <th className="py-2.5 font-extrabold">{labelC3}</th>}
-              {showC4 && <th className="py-2.5 font-extrabold">{labelC4}</th>}
-              {showC5 && <th className="py-2.5 font-extrabold">{labelC5}</th>}
+              <th className="py-3 pr-4 pl-0 font-extrabold whitespace-nowrap">Foto</th>
+              <th className="px-3 py-3 font-extrabold whitespace-nowrap">Nama</th>
+              {showC1 && <th className="px-3 py-3 font-extrabold whitespace-nowrap">{labelC1}</th>}
+              {showC2 && <th className="px-3 py-3 font-extrabold whitespace-nowrap">{labelC2}</th>}
+              {showC3 && <th className="px-3 py-3 font-extrabold whitespace-nowrap">{labelC3}</th>}
+              {showC4 && <th className="px-3 py-3 font-extrabold whitespace-nowrap">{labelC4}</th>}
+              {showC5 && <th className="px-3 py-3 font-extrabold whitespace-nowrap">{labelC5}</th>}
               {kriteriaTambahan.map((kt) => (
-                <th key={kt.kode} className="py-2.5 font-extrabold">
+                <th key={kt.kode} className="px-3 py-3 font-extrabold whitespace-nowrap">
                   {kt.nama || kt.nama_kriteria}
                 </th>
               ))}
-              <th className="py-2.5 font-extrabold">Tipe</th>
-              <th className="py-2.5 font-extrabold">Aksi</th>
+              <th className="px-3 py-3 font-extrabold whitespace-nowrap">Tipe</th>
+              <th className="py-3 pl-3 pr-0 font-extrabold whitespace-nowrap">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
@@ -600,32 +600,42 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                   key={kost.id}
                   className={editingId === kost.id ? 'bg-[#F7D02C]/15' : undefined}
                 >
-                  <td className="py-2.5">
+                  <td className="py-3 pr-4 pl-0 align-middle">
                     {fotoUtama ? (
                       <img
                         src={fotoUtama}
                         alt={kost.nama_kost}
-                        className="h-12 w-20 rounded-xl border-2 border-[#183626] object-cover"
+                        className="h-14 w-24 min-w-[96px] shrink-0 rounded-xl border-2 border-[#183626] object-cover"
                       />
                     ) : (
-                      <IlustrasiKamar className="h-12 w-20" />
+                      <IlustrasiKamar className="h-14 w-24 min-w-[96px] shrink-0" />
                     )}
                   </td>
-                  <td className="py-2.5 font-extrabold text-[#183626]">{kost.nama_kost}</td>
-                  {showC1 && <td className="py-2.5">{formatRupiah(kost.harga_bulanan)}</td>}
-                  {showC2 && <td className="py-2.5">{kost.jarak_meter} m</td>}
+                  <td className="px-3 py-3 min-w-[150px] font-extrabold text-[#183626] whitespace-nowrap align-middle">
+                    {kost.nama_kost}
+                  </td>
+                  {showC1 && (
+                    <td className="px-3 py-3 whitespace-nowrap align-middle">
+                      {formatRupiah(kost.harga_bulanan)}
+                    </td>
+                  )}
+                  {showC2 && (
+                    <td className="px-3 py-3 whitespace-nowrap align-middle">
+                      {kost.jarak_meter} m
+                    </td>
+                  )}
                   {showC3 && (
-                    <td className="py-2.5">
+                    <td className="px-3 py-3 whitespace-nowrap align-middle">
                       {Number(kost.skor_kebersihan || 0).toFixed(1).replace('.', ',')}
                     </td>
                   )}
                   {showC4 && (
-                    <td className="py-2.5">
+                    <td className="px-3 py-3 whitespace-nowrap align-middle">
                       {skorC4}/{daftarItemC4.length}
                     </td>
                   )}
                   {showC5 && (
-                    <td className="py-2.5">
+                    <td className="px-3 py-3 whitespace-nowrap align-middle">
                       {skorC5}/{daftarItemC5.length}
                     </td>
                   )}
@@ -636,31 +646,33 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
                       const rawSelected = itemMap[kodeUpper] ?? itemMap[kt.kode] ?? [];
                       const skorKt = normalisasiPilihanAktif(rawSelected, itemsKt).length;
                       return (
-                        <td key={kt.kode} className="py-2.5">
+                        <td key={kt.kode} className="px-3 py-3 whitespace-nowrap align-middle">
                           {skorKt}/{itemsKt.length}
                         </td>
                       );
                     }
                     return (
-                      <td key={kt.kode} className="py-2.5">
+                      <td key={kt.kode} className="px-3 py-3 whitespace-nowrap align-middle">
                         {extraMap?.[kodeUpper] ?? extraMap?.[kt.kode] ?? '-'}
                       </td>
                     );
                   })}
-                  <td className="py-2.5">{normalisasiJenisKost(kost.jenis_kost)}</td>
-                  <td className="py-2.5">
-                    <div className="flex items-center gap-1.5">
+                  <td className="px-3 py-3 whitespace-nowrap align-middle">
+                    {normalisasiJenisKost(kost.jenis_kost)}
+                  </td>
+                  <td className="py-3 pl-3 pr-0 whitespace-nowrap align-middle">
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => handleUbahClick(kost)}
-                        className="rounded-full border border-[#183626] bg-white px-3 py-1 text-[11px] font-bold text-[#183626] hover:bg-[#F7D02C]"
+                        className="rounded-full border border-[#183626] bg-white px-3.5 py-1 text-[11px] font-bold text-[#183626] hover:bg-[#F7D02C]"
                       >
                         Ubah
                       </button>
                       <button
                         type="button"
                         onClick={() => handleHapus(kost)}
-                        className="rounded-full border border-[#183626] bg-white px-3 py-1 text-[11px] font-bold text-[#183626] hover:bg-red-100"
+                        className="rounded-full border border-[#183626] bg-white px-3.5 py-1 text-[11px] font-bold text-[#183626] hover:bg-red-100"
                       >
                         Hapus
                       </button>

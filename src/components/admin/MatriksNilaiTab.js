@@ -146,7 +146,7 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
       </div>
 
       {/* Tabel 1: Data Mentah Alternatif */}
-      <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
+      <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-4 sm:p-5 shadow-[0_4px_0_#1B5E3A]">
         <div className="mb-3">
           <h2 className="text-sm font-extrabold text-[#183626]">
             1. Data mentah alternatif
@@ -156,15 +156,22 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
           </p>
         </div>
 
-        <table className="w-full text-left text-xs">
+        <table className="w-full min-w-[680px] text-left text-xs">
           <thead>
             <tr className="border-b border-slate-200 text-[#183626]">
-              <th className="py-2.5 font-extrabold">Alternatif</th>
-              <th className="py-2.5 font-extrabold">Tipe</th>
+              <th className="py-2.5 pr-4 pl-0 font-extrabold whitespace-nowrap align-top">
+                Alternatif
+              </th>
+              <th className="px-3 py-2.5 font-extrabold whitespace-nowrap align-top">
+                Tipe
+              </th>
               {kriteriaEnriched.map((c) => (
-                <th key={c.id || c.kode} className="py-2.5 font-extrabold">
+                <th
+                  key={c.id || c.kode}
+                  className="px-3 py-2.5 font-extrabold whitespace-nowrap align-top last:pr-0"
+                >
                   {c.displayKode} {c.namaTampil}
-                  <span className="block font-normal text-[#4A5D52]">
+                  <span className="mt-0.5 block font-normal text-[#4A5D52]">
                     {c.isCost ? 'Cost' : 'Benefit'}
                     {c.satuanTampil ? `, ${c.satuanTampil}` : ''}
                   </span>
@@ -175,10 +182,17 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
           <tbody className="divide-y divide-slate-100 text-[#183626]">
             {alternatif.map((kost) => (
               <tr key={kost.id}>
-                <td className="py-3 font-extrabold">{kost.nama_kost}</td>
-                <td className="py-3 text-[#4A5D52]">{kost.jenis_kost || '-'}</td>
+                <td className="py-3 pr-4 pl-0 min-w-[150px] font-extrabold whitespace-nowrap">
+                  {kost.nama_kost}
+                </td>
+                <td className="px-3 py-3 text-[#4A5D52] whitespace-nowrap">
+                  {kost.jenis_kost || '-'}
+                </td>
                 {kriteriaEnriched.map((c) => (
-                  <td key={c.id || c.kode} className="py-3 font-semibold">
+                  <td
+                    key={c.id || c.kode}
+                    className="px-3 py-3 font-semibold whitespace-nowrap last:pr-0"
+                  >
                     {formatTampilanMentah(kost, c)}
                   </td>
                 ))}
@@ -189,7 +203,7 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
       </div>
 
       {/* Tabel 2: Matriks Keputusan (X) Skala 1–5 */}
-      <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
+      <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-4 sm:p-5 shadow-[0_4px_0_#1B5E3A]">
         <div className="mb-3">
           <h2 className="text-sm font-extrabold text-[#183626]">
             2. Matriks keputusan / rating kecocokan (X) — skala 1–5
@@ -199,14 +213,19 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
           </p>
         </div>
 
-        <table className="w-full text-left text-xs">
+        <table className="w-full min-w-[600px] text-left text-xs">
           <thead>
             <tr className="border-b border-slate-200 text-[#183626]">
-              <th className="py-2.5 font-extrabold">Alternatif</th>
+              <th className="py-2.5 pr-4 pl-0 font-extrabold whitespace-nowrap align-top">
+                Alternatif
+              </th>
               {kriteriaEnriched.map((c) => (
-                <th key={c.id || c.kode} className="py-2.5 font-extrabold">
+                <th
+                  key={c.id || c.kode}
+                  className="px-3 py-2.5 font-extrabold whitespace-nowrap align-top last:pr-0"
+                >
                   {c.displayKode} ({c.isCost ? 'Cost' : 'Benefit'})
-                  <span className="block font-semibold text-[#1B5E3A]">
+                  <span className="mt-0.5 block font-semibold text-[#1B5E3A]">
                     {acuanKolomX[c.kodeUpper]}
                   </span>
                 </th>
@@ -216,9 +235,14 @@ export default function MatriksNilaiTab({ alternatif = [], kriteria = [] }) {
           <tbody className="divide-y divide-slate-100 text-[#183626]">
             {alternatif.map((kost) => (
               <tr key={kost.id}>
-                <td className="py-3 font-extrabold">{kost.nama_kost}</td>
+                <td className="py-3 pr-4 pl-0 min-w-[150px] font-extrabold whitespace-nowrap">
+                  {kost.nama_kost}
+                </td>
                 {kriteriaEnriched.map((c) => (
-                  <td key={c.id || c.kode} className="py-3 font-bold">
+                  <td
+                    key={c.id || c.kode}
+                    className="px-3 py-3 font-bold whitespace-nowrap last:pr-0"
+                  >
                     {ambilNilaiAlternatif(kost, c.kodeUpper, c)}
                   </td>
                 ))}

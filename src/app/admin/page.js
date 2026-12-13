@@ -45,10 +45,8 @@ function EyeToggleButton({ visible, onToggle, label }) {
           strokeLinejoin="round"
           className="h-4 w-4"
         >
-          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-          <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-          <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
-          <line x1="1" y1="1" x2="23" y2="23" />
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+          <circle cx="12" cy="12" r="3" />
         </svg>
       ) : (
         <svg
@@ -61,8 +59,10 @@ function EyeToggleButton({ visible, onToggle, label }) {
           strokeLinejoin="round"
           className="h-4 w-4"
         >
-          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-          <circle cx="12" cy="12" r="3" />
+          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+          <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+          <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+          <line x1="1" y1="1" x2="23" y2="23" />
         </svg>
       )}
     </button>
@@ -71,39 +71,74 @@ function EyeToggleButton({ visible, onToggle, label }) {
 
 function AdminAvatarBadge() {
   return (
-    <div className="anim-admin-avatar flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-[#183626] bg-[#E8F1F5] shadow-[0_3px_0_#183626]">
+    <div className="anim-admin-avatar flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-[#183626] bg-[#E8F1F5] shadow-[0_3px_0_#183626]">
       <svg viewBox="0 0 64 64" className="h-12 w-12" fill="none">
-        {/* Rambut & Kepala */}
-        <circle cx="32" cy="24" r="13" fill="#2F241D" />
-        <circle cx="32" cy="26" r="10.5" fill="#F8D5B8" stroke="#183626" strokeWidth="2.2" />
+        {/* Headset Band / Lengkungan Headset di Kepala */}
         <path
-          d="M21.5 23C22.5 16.5 27 14 32 14C37 14 41.5 16.5 42.5 23C39 20.5 35.5 20 32 20C28.5 20 25 20.5 21.5 23Z"
+          d="M17 24C17 14.5 23.7 10.5 32 10.5C40.3 10.5 47 14.5 47 24"
+          stroke="#183626"
+          strokeWidth="3"
+          strokeLinecap="round"
+          fill="none"
+        />
+
+        {/* Rambut & Kepala */}
+        <circle cx="32" cy="27" r="12" fill="#2F241D" />
+        <circle cx="32" cy="29" r="10" fill="#F8D5B8" stroke="#183626" strokeWidth="2" />
+        <path
+          d="M21.5 25.5C22.5 19 27 16.5 32 16.5C37 16.5 41.5 19 42.5 25.5C39 23 35.5 22.5 32 22.5C28.5 22.5 25 23 21.5 25.5Z"
           fill="#2F241D"
         />
+
+        {/* Ear Cups Headphone (Bantalan Telinga) */}
+        {/* Kiri */}
+        <rect x="15" y="22" width="5" height="11" rx="2.5" fill="#183626" stroke="#183626" strokeWidth="1" />
+        <rect x="16.5" y="24" width="2" height="7" rx="1" fill="#4A5D52" />
+        {/* Kanan */}
+        <rect x="44" y="22" width="5" height="11" rx="2.5" fill="#183626" stroke="#183626" strokeWidth="1" />
+        <rect x="45.5" y="24" width="2" height="7" rx="1" fill="#4A5D52" />
+
+        {/* Tangkai & Mikrofon (Mic Boom) */}
+        <path
+          d="M17 29C17 35.5 22.5 38.5 27.5 38.5"
+          stroke="#183626"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          fill="none"
+        />
+        <circle cx="27.5" cy="38.5" r="2" fill="#F7D02C" stroke="#183626" strokeWidth="1.5" />
+
         {/* Kacamata & Mata */}
-        <circle cx="28.2" cy="26" r="3" fill="#FFFFFF" stroke="#183626" strokeWidth="1.8" />
-        <circle cx="35.8" cy="26" r="3" fill="#FFFFFF" stroke="#183626" strokeWidth="1.8" />
-        <line x1="31.2" y1="26" x2="32.8" y2="26" stroke="#183626" strokeWidth="1.8" />
-        <circle cx="28.2" cy="26" r="1.1" fill="#183626" />
-        <circle cx="35.8" cy="26" r="1.1" fill="#183626" />
+        <circle cx="28" cy="29" r="2.5" fill="#FFFFFF" stroke="#183626" strokeWidth="1.6" />
+        <circle cx="36" cy="29" r="2.5" fill="#FFFFFF" stroke="#183626" strokeWidth="1.6" />
+        <line x1="30.5" y1="29" x2="33.5" y2="29" stroke="#183626" strokeWidth="1.6" />
+        <circle cx="28" cy="29" r="1" fill="#183626" />
+        <circle cx="36" cy="29" r="1" fill="#183626" />
+
         {/* Senyum */}
         <path
-          d="M29.5 30.8C30.8 32.2 33.2 32.2 34.5 30.8"
+          d="M29.5 33.8C30.5 34.8 33.5 34.8 34.5 33.8"
           stroke="#183626"
           strokeWidth="1.8"
           strokeLinecap="round"
         />
+
         {/* Baju Biru Muda Admin */}
         <path
-          d="M17 54V45C17 40.5 20.8 37.5 25.5 37.5H38.5C43.2 37.5 47 40.5 47 45V54"
+          d="M17 55V46C17 41.5 20.8 38.5 25.5 38.5H38.5C43.2 38.5 47 41.5 47 46V55"
           fill="#8BB8D8"
           stroke="#183626"
           strokeWidth="2.2"
           strokeLinecap="round"
         />
-        <path d="M28 37.5L32 44L36 37.5" fill="#FFFFFF" stroke="#183626" strokeWidth="1.8" />
-        <line x1="23" y1="45" x2="23" y2="54" stroke="#183626" strokeWidth="2" />
-        <line x1="41" y1="45" x2="41" y2="54" stroke="#183626" strokeWidth="2" />
+        <path d="M28 38.5L32 44.5L36 38.5" fill="#FFFFFF" stroke="#183626" strokeWidth="1.8" />
+        {/* ID Badge Admin */}
+        <rect x="36" y="44" width="6" height="8" rx="1" fill="#F7D02C" stroke="#183626" strokeWidth="1.4" />
+        <line x1="37.5" y1="46.5" x2="40.5" y2="46.5" stroke="#183626" strokeWidth="1.2" />
+        <line x1="37.5" y1="49" x2="40.5" y2="49" stroke="#183626" strokeWidth="1.2" />
+
+        <line x1="23" y1="46" x2="23" y2="55" stroke="#183626" strokeWidth="2" />
+        <line x1="41" y1="46" x2="41" y2="55" stroke="#183626" strokeWidth="2" />
       </svg>
     </div>
   );
