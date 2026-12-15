@@ -56,14 +56,14 @@ function parseDaftarItem(raw) {
 
 function isKriteriaFasilitasBawaan(k) {
   const kode = String(k?.kode || '').trim().toUpperCase();
-  const nama = String(k?.nama || k?.nama_kriteria || '');
-  return kode === 'C4' || /fasilitas/i.test(nama);
+  const nama = String(k?.nama || k?.nama_kriteria || '').trim();
+  return kode === 'C4' || /^fasilitas$/i.test(nama);
 }
 
 function isKriteriaKeamananBawaan(k) {
   const kode = String(k?.kode || '').trim().toUpperCase();
-  const nama = String(k?.nama || k?.nama_kriteria || '');
-  return kode === 'C5' || /aman|keamanan/i.test(nama);
+  const nama = String(k?.nama || k?.nama_kriteria || '').trim();
+  return kode === 'C5' || /^keamanan$/i.test(nama);
 }
 
 function ambilDaftarItemKriteria(k, localMap = {}) {
@@ -102,7 +102,7 @@ function generateKodeKriteriaBerikutnya(listKriteria, namaBaru = '') {
   if (!usedCodes.has('C2') && /jarak|dekat|lokasi/.test(lower)) return 'C2';
   if (!usedCodes.has('C3') && /bersih|kebersihan/.test(lower)) return 'C3';
   if (!usedCodes.has('C4') && /fasilitas/.test(lower)) return 'C4';
-  if (!usedCodes.has('C5') && /aman|keamanan/.test(lower)) return 'C5';
+  if (!usedCodes.has('C5') && /keamanan/.test(lower)) return 'C5';
 
   if (!listKriteria || listKriteria.length === 0) return 'C1';
   const maxNum = listKriteria.reduce((max, item) => {
@@ -384,6 +384,11 @@ export default function KriteriaTab({ kriteria = [], onRefresh }) {
 
     if (!editingId && berbasisItem && !itemAwalBaru.trim()) {
       alert('Masukkan minimal 1 rincian pertama untuk kriteria ini.');
+      return;
+    }
+
+    if (!berbasisItem && !satuan.trim()) {
+      alert('Masukkan cara ukur atau satuan untuk kriteria angka (mis. Rupiah, meter, skor 1–5).');
       return;
     }
 
@@ -738,6 +743,7 @@ export default function KriteriaTab({ kriteria = [], onRefresh }) {
               ) : (
                 <input
                   type="text"
+                  required
                   placeholder="mis. Rupiah, meter, skor 1–5"
                   value={satuan}
                   onChange={(e) => setSatuan(e.target.value)}

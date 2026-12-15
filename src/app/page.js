@@ -107,6 +107,21 @@ function formatRupiah(angka) {
   return `Rp${Number(angka || 0).toLocaleString('id-ID')}`;
 }
 
+function formatLabelKebersihan(val) {
+  const num = Number(val ?? 0);
+  const labelMap = {
+    1: 'Sangat buruk',
+    2: 'Buruk',
+    3: 'Cukup',
+    4: 'Baik',
+    5: 'Sangat baik',
+  };
+  if (Number.isInteger(num) && labelMap[num]) {
+    return `${labelMap[num]} (${num}/5)`;
+  }
+  return `${num.toFixed(1).replace('.', ',')}/5`;
+}
+
 function getDaftarFoto(kost) {
   if (Array.isArray(kost?.foto_urls) && kost.foto_urls.length > 0) {
     return kost.foto_urls.filter(Boolean);
@@ -135,6 +150,7 @@ function getValidMapsUrl(rawUrl) {
 
 export default function SaranKostPage() {
   const [step, setStep] = useState('landing');
+  const [stepHistory, setStepHistory] = useState([]);
   const [alternatif, setAlternatif] = useState([]);
   const [kriteria, setKriteria] = useState([]);
   const [localItemMap, setLocalItemMap] = useState({});
@@ -534,22 +550,18 @@ export default function SaranKostPage() {
     setSaveLogError('');
 
     try {
-      console.log('Mencoba simpan sesi_pengguna...', payload);
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('sesi_pengguna')
         .insert([payload])
         .select();
 
       if (error) {
-        console.error('GAGAL simpan sesi_pengguna:', error);
         setSaveLogError(error.message || 'Gagal menyimpan sesi pengguna ke Supabase.');
         lastSavedSignatureRef.current = '';
       } else {
-        console.log('BERHASIL simpan sesi_pengguna:', data);
         setSaveLogError('');
       }
     } catch (err) {
-      console.error('ERROR tak terduga saat simpan sesi_pengguna:', err);
       setSaveLogError(err?.message || 'Terjadi error tak terduga saat menyimpan sesi.');
       lastSavedSignatureRef.current = '';
     } finally {
@@ -557,14 +569,44 @@ export default function SaranKostPage() {
     }
   }, [daftarKriteriaAktif, bobotPersen, tipeKost, juara]);
 
+  const navigateStep = useCallback(
+    (nextStep) => {
+      if (nextStep === step) return;
+      if (nextStep === 'landing') {
+        setStepHistory([]);
+        setStep('landing');
+        return;
+      }
+      setStepHistory((prev) => [...prev, step]);
+      setStep(nextStep);
+    },
+    [step]
+  );
+
+  const handleMundurSatuHalaman = useCallback(() => {
+    if (stepHistory.length > 0) {
+      const prevStep = stepHistory[stepHistory.length - 1];
+      setStepHistory((prev) => prev.slice(0, -1));
+      if (prevStep === 'prioritas') {
+        lastSavedSignatureRef.current = '';
+        setSaveLogError('');
+      }
+      setStep(prevStep);
+      return;
+    }
+    if (step !== 'landing') {
+      setStep('landing');
+    }
+  }, [stepHistory, step]);
+
   const handleKePrioritas = () => {
     lastSavedSignatureRef.current = '';
     setSaveLogError('');
-    setStep('prioritas');
+    navigateStep('prioritas');
   };
 
   const handleLihatHasil = () => {
-    setStep('hasil');
+    navigateStep('hasil');
     simpanSesiPengguna();
   };
 
@@ -608,12 +650,12 @@ export default function SaranKostPage() {
     return `https://wa.me/${ADMIN_WA_NUMBER}?text=${encodeURIComponent(pesan)}`;
   };
 
-  const getAlasanJuara = (juara, semua) => {
-    if (!juara) return '';
+  const getAlasanJuara = (juaraItem, semua) => {
+    if (!juaraItem) return '';
     const unggul = [];
 
     daftarKriteriaAktif.forEach((c) => {
-      const valJuara = Number(juara.nilai_mentah?.[c.kode] ?? 0);
+      const valJuara = Number(juaraItem.nilai_mentah?.[c.kode] ?? 0);
       const semuaNilai = semua.map((k) => Number(k.nilai_mentah?.[c.kode] ?? 0));
 
       if (c.kode === 'C1') {
@@ -629,9 +671,8 @@ export default function SaranKostPage() {
       } else if (c.kode === 'C3') {
         const maxBersih = Math.max(...semuaNilai);
         if (valJuara === maxBersih && maxBersih > 0) {
-          const skorFormatted = valJuara.toFixed(1).replace('.', ',');
           unggul.push(
-            `${c.namaTampil.toLowerCase()} tertinggi (skor ${skorFormatted} dari 5)`
+            `${c.namaTampil.toLowerCase()} terbaik (${formatLabelKebersihan(valJuara)})`
           );
         }
       } else if (c.daftarItem && c.daftarItem.length > 0) {
@@ -651,14 +692,14 @@ export default function SaranKostPage() {
         const positif = semuaNilai.filter((v) => v > 0);
         if (positif.length > 0 && valJuara === Math.min(...positif)) {
           unggul.push(
-            `${c.namaTampil.toLowerCase()} terendah (${formatNilaiMentahKriteria(juara, c)})`
+            `${c.namaTampil.toLowerCase()} terendah (${formatNilaiMentahKriteria(juaraItem, c)})`
           );
         }
       } else {
         const maxVal = Math.max(...semuaNilai);
         if (valJuara === maxVal && maxVal > 0) {
           unggul.push(
-            `${c.namaTampil.toLowerCase()} tertinggi (${formatNilaiMentahKriteria(juara, c)})`
+            `${c.namaTampil.toLowerCase()} tertinggi (${formatNilaiMentahKriteria(juaraItem, c)})`
           );
         }
       }
@@ -667,14 +708,12 @@ export default function SaranKostPage() {
     const teksUnggul =
       unggul.length > 0
         ? `Paling direkomendasikan karena memiliki ${unggul.join(', ')} sesuai prioritas yang kamu pilih.`
-        : `Memiliki nilai kecocokan keseluruhan tertinggi (${format4Desimal(
-            juara.skor_akhir
-          )}) berdasarkan prioritas yang kamu pilih.`;
+        : 'Paling direkomendasikan karena memiliki kecocokan keseluruhan terbaik berdasarkan prioritas yang kamu pilih.';
 
     const maxHarga = Math.max(...semua.map((k) => Number(k.harga_bulanan || 0)));
     const catatanHarga =
       isKriteriaAktif('C1') &&
-      Number(juara.harga_bulanan) === maxHarga &&
+      Number(juaraItem.harga_bulanan) === maxHarga &&
       semua.length > 1
         ? ' Meski begitu, harganya paling tinggi dibanding pilihan lain.'
         : '';
@@ -686,20 +725,72 @@ export default function SaranKostPage() {
     .map((id) => hasilRanking.find((k) => k.id === id))
     .filter(Boolean);
 
-  const kriteriaItemList = useMemo(
-    () => daftarKriteriaAktif.filter((c) => c.daftarItem && c.daftarItem.length > 0),
+  // Semua kriteria aktif selain C1 (Harga) dan C2 (Jarak) yang ditampilkan rinciannya di kartu kost
+  const kriteriaDetailKartu = useMemo(
+    () => daftarKriteriaAktif.filter((c) => !['C1', 'C2'].includes(c.kode)),
     [daftarKriteriaAktif]
   );
 
-  const kriteriaAngkaTambahan = useMemo(
-    () =>
-      daftarKriteriaAktif.filter(
-        (c) =>
-          !['C1', 'C2', 'C3', 'C4', 'C5'].includes(c.kode) &&
-          (!c.daftarItem || c.daftarItem.length === 0)
-      ),
-    [daftarKriteriaAktif]
-  );
+  // Helper dinamis untuk merender rincian lengkap setiap kriteria (Fasilitas, Keamanan, Kebersihan, maupun kriteria baru di masa depan)
+  const renderRincianKriteriaKost = (kost, variant = 'compact') => {
+    if (!kost || kriteriaDetailKartu.length === 0) return null;
+
+    const rows = kriteriaDetailKartu.map((crit) => {
+      if (crit.daftarItem && crit.daftarItem.length > 0) {
+        const aktifItems = getItemAktifKost(kost, crit);
+        return {
+          kode: crit.kode,
+          label: `${crit.namaTampil} (${aktifItems.length}/${crit.daftarItem.length})`,
+          value: aktifItems.length > 0 ? aktifItems.join(', ') : 'Tidak tersedia',
+        };
+      }
+
+      if (crit.kode === 'C3') {
+        const val = kost?.nilai_mentah?.[crit.kode];
+        return {
+          kode: crit.kode,
+          label: crit.namaTampil,
+          value:
+            val !== undefined && val !== null
+              ? formatLabelKebersihan(val)
+              : 'Belum dinilai',
+        };
+      }
+
+      const val = kost?.nilai_mentah?.[crit.kode];
+      return {
+        kode: crit.kode,
+        label: crit.namaTampil,
+        value:
+          val !== undefined && val !== null
+            ? formatNilaiMentahKriteria(kost, crit)
+            : '-',
+      };
+    });
+
+    if (variant === 'featured') {
+      return (
+        <div className="mt-3 space-y-1.5 rounded-2xl border border-[#183626]/15 bg-[#F6F8F1] p-3 text-xs text-[#183626]">
+          {rows.map((row) => (
+            <p key={row.kode} className="leading-relaxed">
+              <b className="font-extrabold text-[#183626]">{row.label}:</b>{' '}
+              <span className="text-[#4A5D52]">{row.value}</span>
+            </p>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <div className="mt-2 space-y-1">
+        {rows.map((row) => (
+          <p key={row.kode} className="text-[11px] leading-relaxed text-[#4A5D52]">
+            <b className="text-[#183626]">{row.label}:</b> {row.value}
+          </p>
+        ))}
+      </div>
+    );
+  };
 
   const isLanding = step === 'landing';
 
@@ -775,7 +866,7 @@ export default function SaranKostPage() {
             <header className="relative z-30 mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 pt-5 sm:px-8 sm:pt-6">
               <button
                 type="button"
-                onClick={() => setStep('landing')}
+                onClick={() => navigateStep('landing')}
                 className="flex items-center gap-2.5 text-left focus:outline-none"
               >
                 <img
@@ -910,33 +1001,52 @@ export default function SaranKostPage() {
                 ))}
               </div>
 
+              {/* Pratinjau kartu rekomendasi yang menyerupai output hasil sistem (tanpa angka skor) */}
               <div className="relative lg:col-span-5">
                 <span className="anim-badge absolute -top-3 right-4 z-10 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-3.5 py-0.5 text-xs font-extrabold text-[#183626]">
                   Paling cocok
                 </span>
                 <div className="rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_5px_0_#1B5E3A]">
-                  <IlustrasiKamar className="h-32 w-full" />
-                  <p className="mt-3 text-xs font-extrabold text-[#183626]">Contoh hasil</p>
-                  <div className="mt-2.5 space-y-2.5">
-                    {[
-                      { nama: 'Kos C', skor: '0,880', lebar: '92%' },
-                      { nama: 'Kos A', skor: '0,872', lebar: '89%' },
-                      { nama: 'Kos B', skor: '0,730', lebar: '74%' },
-                      { nama: 'Kos D', skor: '0,690', lebar: '69%' },
-                    ].map((item) => (
-                      <div key={item.nama} className="flex items-center gap-2.5 text-xs">
-                        <span className="w-11 font-semibold text-[#4A5D52]">{item.nama}</span>
-                        <div className="flex-1">
-                          <div
-                            className="h-3.5 rounded-full bg-[#1B5E3A]"
-                            style={{ width: item.lebar }}
-                          />
-                        </div>
-                        <span className="w-11 text-right font-extrabold text-[#183626]">
-                          {item.skor}
-                        </span>
-                      </div>
-                    ))}
+                  <div className="relative overflow-hidden rounded-2xl border-2 border-[#1B5E3A]">
+                    <IlustrasiKamar className="h-32 w-full" />
+                    <span className="absolute bottom-2 left-2 rounded-full bg-[#183626]/85 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                      Contoh hasil
+                    </span>
+                  </div>
+
+                  <div className="mt-3.5">
+                    <h3 className="text-base font-extrabold text-[#183626]">
+                      Kost Harmoni
+                    </h3>
+                    <p className="mt-0.5 text-xs font-semibold text-[#4A5D52]">
+                      Rp650.000/bulan · 350 m ke kampus · Kairagi I, Manado
+                    </p>
+                    <p className="mt-2 text-[11px] leading-relaxed text-[#4A5D52]">
+                      Paling direkomendasikan karena memiliki harga terjangkau, jarak dekat ke kampus, serta fasilitas dan keamanan lengkap sesuai prioritasmu.
+                    </p>
+
+                    <div className="mt-2.5 space-y-1 rounded-2xl border border-[#183626]/15 bg-[#F6F8F1] p-3 text-[11px] text-[#4A5D52]">
+                      <p>
+                        <b className="text-[#183626]">Kebersihan Lingkungan:</b> Baik (4/5)
+                      </p>
+                      <p>
+                        <b className="text-[#183626]">Fasilitas (6/8):</b> Kasur, Lemari, Meja, WiFi, KM dalam, Dapur bersama
+                      </p>
+                      <p>
+                        <b className="text-[#183626]">Keamanan (4/4):</b> Penjaga, CCTV, Gerbang, Jam malam
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-3 py-1 text-[11px] font-extrabold text-[#183626]">
+                        <span>Buka di Google Maps</span>
+                        <span aria-hidden="true">↗</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#183626] bg-[#22C55E] px-3 py-1 text-[11px] font-extrabold text-[#183626]">
+                        <span className="h-2 w-2 rounded-full bg-white" />
+                        Hubungi via WhatsApp
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -959,7 +1069,7 @@ export default function SaranKostPage() {
               </div>
 
               <p className="text-[11px] text-[#5C6F64]">
-                Hasil adalah alat bantu, bukan keputusan mutlak. Pilihanmu disimpan tanpa nama untuk statistik. Angka di halaman ini data contoh.
+                Hasil adalah alat bantu, bukan keputusan mutlak. Pilihanmu disimpan tanpa nama untuk statistik. Data pada pratinjau halaman ini merupakan contoh.
               </p>
             </footer>
           </section>
@@ -969,7 +1079,7 @@ export default function SaranKostPage() {
           <header className="flex items-center justify-between gap-3">
             <button
               type="button"
-              onClick={() => setStep('landing')}
+              onClick={() => navigateStep('landing')}
               className="flex items-center gap-2.5 text-left focus:outline-none"
             >
               <img
@@ -990,6 +1100,27 @@ export default function SaranKostPage() {
           </header>
 
           <nav className="mt-5 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleMundurSatuHalaman}
+              title="Kembali ke halaman sebelumnya"
+              aria-label="Kembali ke halaman sebelumnya"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-[#183626] bg-white text-[#183626] transition hover:bg-[#F7D02C] active:translate-y-[1px]"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4"
+                aria-hidden="true"
+              >
+                <path d="M19 12H5" />
+                <path d="M12 19l-7-7 7-7" />
+              </svg>
+            </button>
             {[
               { id: 'prioritas', label: '1. Prioritas' },
               { id: 'hasil', label: '2. Hasil' },
@@ -1005,7 +1136,7 @@ export default function SaranKostPage() {
                     } else if (tab.id === 'prioritas') {
                       handleKePrioritas();
                     } else {
-                      setStep(tab.id);
+                      navigateStep(tab.id);
                     }
                   }}
                   className={`rounded-full border-2 border-[#183626] px-5 py-1.5 text-xs font-bold transition ${
@@ -1136,7 +1267,7 @@ export default function SaranKostPage() {
 
               <div className="flex items-center justify-between pt-3">
                 <button
-                  onClick={() => setStep('landing')}
+                  onClick={() => navigateStep('landing')}
                   className="rounded-full border-2 border-[#183626] bg-white px-6 py-2 text-xs font-bold text-[#183626] hover:bg-slate-100"
                 >
                   Kembali
@@ -1194,7 +1325,7 @@ export default function SaranKostPage() {
                                   <img
                                     src={fotoUtamaJuara}
                                     alt={juara.nama_kost}
-                                    className="h-36 w-full object-cover transition duration-200 group-hover:scale-105"
+                                    className="h-40 w-full object-cover transition duration-200 group-hover:scale-105"
                                   />
                                   <span className="absolute bottom-2 right-2 rounded-full bg-[#183626]/85 px-2.5 py-0.5 text-[10px] font-bold text-white">
                                     {daftarFotoJuara.length > 1
@@ -1204,20 +1335,15 @@ export default function SaranKostPage() {
                                 </button>
                               </div>
                             ) : (
-                              <IlustrasiKamar className="h-36 w-full" />
+                              <IlustrasiKamar className="h-40 w-full" />
                             );
                           })()}
                         </div>
 
                         <div className="md:col-span-8">
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <h2 className="text-xl font-extrabold text-[#183626]">
-                              {juara.nama_kost}
-                            </h2>
-                            <span className="text-sm font-extrabold text-[#1B5E3A]">
-                              Nilai akhir {format4Desimal(juara.skor_akhir)}
-                            </span>
-                          </div>
+                          <h2 className="text-xl font-extrabold text-[#183626]">
+                            {juara.nama_kost}
+                          </h2>
                           <p className="mt-1 text-xs font-semibold text-[#4A5D52]">
                             {formatRupiah(juara.harga_bulanan)}/bulan · {juara.jarak_meter} m ke kampus ·{' '}
                             {juara.alamat || 'Sekitar Unika De La Salle Manado'}
@@ -1225,6 +1351,9 @@ export default function SaranKostPage() {
                           <p className="mt-2.5 text-xs leading-relaxed text-[#4A5D52]">
                             {getAlasanJuara(juara, hasilRanking)}
                           </p>
+
+                          {/* Rincian lengkap seluruh kriteria (Fasilitas, Keamanan, Kebersihan, & kriteria tambahan di masa depan) */}
+                          {renderRincianKriteriaKost(juara, 'featured')}
 
                           <div className="mt-4 flex flex-wrap items-center gap-2.5">
                             {getValidMapsUrl(juara.link_gmaps) ? (
@@ -1292,7 +1421,7 @@ export default function SaranKostPage() {
                       {selectedCompareIds.length === 2 && (
                         <button
                           type="button"
-                          onClick={() => setStep('bandingkan')}
+                          onClick={() => navigateStep('bandingkan')}
                           className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-4 py-1.5 text-xs font-extrabold text-[#183626]"
                         >
                           Bandingkan 2 kost terpilih →
@@ -1331,18 +1460,13 @@ export default function SaranKostPage() {
                               </div>
 
                               <div className="min-w-0 flex-1">
-                                <div className="flex items-start justify-between gap-2">
-                                  <div>
-                                    <span className="inline-block rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
-                                      Peringkat #{idx + 1}
-                                    </span>
-                                    <h4 className="mt-1 truncate text-sm font-extrabold text-[#183626]">
-                                      {kost.nama_kost}
-                                    </h4>
-                                  </div>
-                                  <span className="shrink-0 text-xs font-extrabold text-[#1B5E3A]">
-                                    {format4Desimal(kost.skor_akhir)}
+                                <div>
+                                  <span className="inline-block rounded-full bg-[#DCEAD7] px-2.5 py-0.5 text-[10px] font-extrabold text-[#183626]">
+                                    Peringkat #{idx + 1}
                                   </span>
+                                  <h4 className="mt-1 truncate text-sm font-extrabold text-[#183626]">
+                                    {kost.nama_kost}
+                                  </h4>
                                 </div>
 
                                 <p className="mt-1 text-xs font-semibold text-[#4A5D52]">
@@ -1352,36 +1476,7 @@ export default function SaranKostPage() {
                                   {kost.alamat || 'Sekitar Unika De La Salle Manado'}
                                 </p>
 
-                                {kriteriaItemList.map((critItem) => {
-                                  const aktifItems = getItemAktifKost(kost, critItem);
-                                  if (aktifItems.length === 0) return null;
-                                  return (
-                                    <p
-                                      key={critItem.kode}
-                                      className="mt-1 text-[11px] text-[#4A5D52]"
-                                    >
-                                      <b>
-                                        {critItem.namaTampil} ({aktifItems.length}/
-                                        {critItem.daftarItem.length}):
-                                      </b>{' '}
-                                      {aktifItems.join(', ')}
-                                    </p>
-                                  );
-                                })}
-
-                                {kriteriaAngkaTambahan.map((critAngka) => {
-                                  const val = kost?.nilai_mentah?.[critAngka.kode];
-                                  if (val === undefined || val === null) return null;
-                                  return (
-                                    <p
-                                      key={critAngka.kode}
-                                      className="mt-1 text-[11px] text-[#4A5D52]"
-                                    >
-                                      <b>{critAngka.namaTampil}:</b>{' '}
-                                      {formatNilaiMentahKriteria(kost, critAngka)}
-                                    </p>
-                                  );
-                                })}
+                                {renderRincianKriteriaKost(kost, 'compact')}
                               </div>
                             </div>
 
@@ -1454,18 +1549,23 @@ export default function SaranKostPage() {
                     </div>
 
                     {showDetailSaw && (
-                      <div className="mt-4 space-y-5 border-t border-slate-200 pt-4 text-xs">
+                      <div className="mt-4 space-y-6 border-t border-slate-200 pt-4 text-xs">
                         <div>
                           <h4 className="font-extrabold text-[#183626]">
                             1. Data mentah alternatif
                           </h4>
-                          <div className="mt-2 overflow-x-auto">
-                            <table className="w-full text-left">
+                          <div className="mt-2.5 overflow-x-auto rounded-xl border border-slate-200">
+                            <table className="min-w-max w-full border-collapse text-left">
                               <thead>
-                                <tr className="border-b border-slate-200 text-[#183626]">
-                                  <th className="py-2 font-extrabold">Alternatif</th>
+                                <tr className="border-b border-slate-200 bg-[#F3F5EC] text-[#183626]">
+                                  <th className="sticky left-0 z-10 min-w-[140px] border-r border-slate-200 bg-[#F3F5EC] px-4 py-2.5 font-extrabold whitespace-nowrap">
+                                    Alternatif
+                                  </th>
                                   {daftarKriteriaAktif.map((c) => (
-                                    <th key={c.kode} className="py-2 font-extrabold">
+                                    <th
+                                      key={c.kode}
+                                      className="px-4 py-2.5 font-extrabold whitespace-nowrap"
+                                    >
                                       {c.displayKode} ({c.namaTampil})
                                     </th>
                                   ))}
@@ -1473,12 +1573,15 @@ export default function SaranKostPage() {
                               </thead>
                               <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
                                 {hasilRanking.map((kost) => (
-                                  <tr key={kost.id}>
-                                    <td className="py-2 font-bold text-[#183626]">
+                                  <tr key={kost.id} className="hover:bg-slate-50/80">
+                                    <td className="sticky left-0 z-10 min-w-[140px] border-r border-slate-200 bg-white px-4 py-2.5 font-bold text-[#183626] whitespace-nowrap">
                                       {kost.nama_kost}
                                     </td>
                                     {daftarKriteriaAktif.map((c) => (
-                                      <td key={c.kode} className="py-2">
+                                      <td
+                                        key={c.kode}
+                                        className="px-4 py-2.5 whitespace-nowrap tabular-nums"
+                                      >
                                         {formatNilaiMentahKriteria(kost, c)}
                                       </td>
                                     ))}
@@ -1493,13 +1596,18 @@ export default function SaranKostPage() {
                           <h4 className="font-extrabold text-[#183626]">
                             2. Matriks keputusan / rating kecocokan (X) — skala 1–5
                           </h4>
-                          <div className="mt-2 overflow-x-auto">
-                            <table className="w-full text-left">
+                          <div className="mt-2.5 overflow-x-auto rounded-xl border border-slate-200">
+                            <table className="min-w-max w-full border-collapse text-left">
                               <thead>
-                                <tr className="border-b border-slate-200 text-[#183626]">
-                                  <th className="py-2 font-extrabold">Alternatif</th>
+                                <tr className="border-b border-slate-200 bg-[#F3F5EC] text-[#183626]">
+                                  <th className="sticky left-0 z-10 min-w-[140px] border-r border-slate-200 bg-[#F3F5EC] px-4 py-2.5 font-extrabold whitespace-nowrap">
+                                    Alternatif
+                                  </th>
                                   {daftarKriteriaAktif.map((c) => (
-                                    <th key={c.kode} className="py-2 font-extrabold">
+                                    <th
+                                      key={c.kode}
+                                      className="px-4 py-2.5 text-center font-extrabold whitespace-nowrap"
+                                    >
                                       {c.displayKode} ({c.isCost ? 'Cost' : 'Benefit'})
                                     </th>
                                   ))}
@@ -1507,12 +1615,15 @@ export default function SaranKostPage() {
                               </thead>
                               <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
                                 {hasilRanking.map((kost) => (
-                                  <tr key={kost.id}>
-                                    <td className="py-2 font-bold text-[#183626]">
+                                  <tr key={kost.id} className="hover:bg-slate-50/80">
+                                    <td className="sticky left-0 z-10 min-w-[140px] border-r border-slate-200 bg-white px-4 py-2.5 font-bold text-[#183626] whitespace-nowrap">
                                       {kost.nama_kost}
                                     </td>
                                     {daftarKriteriaAktif.map((c) => (
-                                      <td key={c.kode} className="py-2 font-semibold">
+                                      <td
+                                        key={c.kode}
+                                        className="px-4 py-2.5 text-center font-semibold whitespace-nowrap tabular-nums"
+                                      >
                                         {kost.nilai?.[c.kode] ?? 0}
                                       </td>
                                     ))}
@@ -1527,31 +1638,44 @@ export default function SaranKostPage() {
                           <h4 className="font-extrabold text-[#183626]">
                             3. Matriks ternormalisasi (R) & nilai akhir (V)
                           </h4>
-                          <div className="mt-2 overflow-x-auto">
-                            <table className="w-full text-left">
+                          <p className="font-extrabold text-[#183626]">
+                            (Nilai V = matriks ternormalisasi x bobot kriteria)
+                          </p>
+                          <div className="mt-2.5 overflow-x-auto rounded-xl border border-slate-200">
+                            <table className="min-w-max w-full border-collapse text-left">
                               <thead>
-                                <tr className="border-b border-slate-200 text-[#183626]">
-                                  <th className="py-2 font-extrabold">Alternatif</th>
+                                <tr className="border-b border-slate-200 bg-[#F3F5EC] text-[#183626]">
+                                  <th className="sticky left-0 z-10 min-w-[140px] border-r border-slate-200 bg-[#F3F5EC] px-4 py-2.5 font-extrabold whitespace-nowrap">
+                                    Alternatif
+                                  </th>
                                   {daftarKriteriaAktif.map((c) => (
-                                    <th key={c.kode} className="py-2 font-extrabold">
+                                    <th
+                                      key={c.kode}
+                                      className="px-4 py-2.5 text-right font-extrabold whitespace-nowrap"
+                                    >
                                       R_{c.displayKode}
                                     </th>
                                   ))}
-                                  <th className="py-2 font-extrabold">Nilai V</th>
+                                  <th className="bg-[#DCEAD7]/60 px-4 py-2.5 text-right font-extrabold whitespace-nowrap">
+                                    Nilai V
+                                  </th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
                                 {hasilRanking.map((kost) => (
-                                  <tr key={kost.id}>
-                                    <td className="py-2 font-bold text-[#183626]">
+                                  <tr key={kost.id} className="hover:bg-slate-50/80">
+                                    <td className="sticky left-0 z-10 min-w-[140px] border-r border-slate-200 bg-white px-4 py-2.5 font-bold text-[#183626] whitespace-nowrap">
                                       {kost.nama_kost}
                                     </td>
                                     {daftarKriteriaAktif.map((c) => (
-                                      <td key={c.kode} className="py-2">
+                                      <td
+                                        key={c.kode}
+                                        className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums"
+                                      >
                                         {format4Desimal(kost.normalisasi?.[c.kode] ?? 0)}
                                       </td>
                                     ))}
-                                    <td className="py-2 font-extrabold text-[#183626]">
+                                    <td className="bg-[#DCEAD7]/30 px-4 py-2.5 text-right font-extrabold text-[#183626] whitespace-nowrap tabular-nums">
                                       {format4Desimal(kost.skor_akhir)}
                                     </td>
                                   </tr>
@@ -1582,7 +1706,7 @@ export default function SaranKostPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setStep('bandingkan')}
+                      onClick={() => navigateStep('bandingkan')}
                       className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-7 py-2.5 text-xs font-extrabold text-[#183626] shadow-[0_3px_0_#1B5E3A]"
                     >
                       Bandingkan kost
@@ -1620,18 +1744,30 @@ export default function SaranKostPage() {
                               <img
                                 src={fotoKost}
                                 alt={kost.nama_kost}
-                                className="h-36 w-full object-cover transition group-hover:scale-105"
+                                className="h-40 w-full object-cover transition group-hover:scale-105"
                               />
                             </button>
                           ) : (
-                            <IlustrasiKamar className="h-36 w-full" />
+                            <IlustrasiKamar className="h-40 w-full" />
                           )}
-                          <h2 className="mt-4 text-xl font-extrabold text-[#183626]">
-                            {kost.nama_kost} — {format4Desimal(kost.skor_akhir)}
-                          </h2>
-                          <p className="mt-0.5 text-xs text-[#4A5D52]">
-                            Peringkat {rank} · {formatRupiah(kost.harga_bulanan)}/bulan
-                          </p>
+
+                          <div className="mt-4">
+                            <span className="inline-block rounded-full bg-[#DCEAD7] px-3 py-0.5 text-[11px] font-extrabold text-[#183626]">
+                              Peringkat #{rank}
+                            </span>
+                            <h2 className="mt-1.5 text-xl font-extrabold text-[#183626]">
+                              {kost.nama_kost}
+                            </h2>
+                            <p className="mt-0.5 text-xs font-semibold text-[#4A5D52]">
+                              {formatRupiah(kost.harga_bulanan)}/bulan · {kost.jarak_meter} m ke kampus
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-[#5C6F64]">
+                              {kost.alamat || 'Sekitar Unika De La Salle Manado'}
+                            </p>
+                          </div>
+
+                          {/* Rincian lengkap item kriteria (Fasilitas, Keamanan, Kebersihan, dll.) tanpa skor akhir */}
+                          {renderRincianKriteriaKost(kost, 'featured')}
 
                           <div className="mt-4 flex flex-wrap items-center gap-2.5">
                             {mapsUrl ? (
@@ -1673,6 +1809,9 @@ export default function SaranKostPage() {
 
                   {(() => {
                     const [k1, k2] = comparePair;
+                    const rank1 = hasilRanking.findIndex((item) => item.id === k1.id) + 1;
+                    const rank2 = hasilRanking.findIndex((item) => item.id === k2.id) + 1;
+
                     const rows = daftarKriteriaAktif.map((c) => {
                       const n1 = Number(k1.nilai_mentah?.[c.kode] ?? 0);
                       const n2 = Number(k2.nilai_mentah?.[c.kode] ?? 0);
@@ -1684,11 +1823,29 @@ export default function SaranKostPage() {
                         if (n1 > n2) win = k1.nama_kost;
                         else if (n2 > n1) win = k2.nama_kost;
                       }
+
+                      const detail1 =
+                        c.daftarItem && c.daftarItem.length > 0
+                          ? getItemAktifKost(k1, c).join(', ')
+                          : null;
+                      const detail2 =
+                        c.daftarItem && c.daftarItem.length > 0
+                          ? getItemAktifKost(k2, c).join(', ')
+                          : null;
+
                       return {
                         kode: c.kode,
                         label: c.namaTampil,
-                        v1: formatNilaiMentahKriteria(k1, c),
-                        v2: formatNilaiMentahKriteria(k2, c),
+                        v1:
+                          c.kode === 'C3'
+                            ? formatLabelKebersihan(n1)
+                            : formatNilaiMentahKriteria(k1, c),
+                        v2:
+                          c.kode === 'C3'
+                            ? formatLabelKebersihan(n2)
+                            : formatNilaiMentahKriteria(k2, c),
+                        detail1,
+                        detail2,
                         win,
                       };
                     });
@@ -1708,30 +1865,48 @@ export default function SaranKostPage() {
                     return (
                       <>
                         <div className="overflow-x-auto rounded-2xl border-2 border-[#183626] bg-white p-5 shadow-[0_4px_0_#1B5E3A]">
-                          <table className="w-full text-left text-xs">
+                          <table className="min-w-[540px] w-full border-collapse text-left text-xs">
                             <thead>
                               <tr className="border-b border-slate-200 text-[#183626]">
-                                <th className="py-2.5 font-extrabold">Kriteria</th>
-                                <th className="py-2.5 font-extrabold">{k1.nama_kost}</th>
-                                <th className="py-2.5 font-extrabold">{k2.nama_kost}</th>
-                                <th className="py-2.5 font-extrabold">Lebih baik</th>
+                                <th className="px-3 py-2.5 font-extrabold">Kriteria</th>
+                                <th className="px-3 py-2.5 font-extrabold">{k1.nama_kost}</th>
+                                <th className="px-3 py-2.5 font-extrabold">{k2.nama_kost}</th>
+                                <th className="px-3 py-2.5 font-extrabold">Lebih baik</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 text-[#4A5D52]">
                               {rows.map((r) => (
-                                <tr key={r.kode}>
-                                  <td className="py-2.5">{r.label}</td>
-                                  <td className="py-2.5">{r.v1}</td>
-                                  <td className="py-2.5">{r.v2}</td>
-                                  <td className="py-2.5 font-extrabold text-[#183626]">{r.win}</td>
+                                <tr key={r.kode} className="align-top">
+                                  <td className="px-3 py-2.5 font-semibold text-[#183626]">
+                                    {r.label}
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <span className="font-semibold text-[#183626]">{r.v1}</span>
+                                    {r.detail1 && (
+                                      <span className="mt-0.5 block text-[11px] text-[#5C6F64]">
+                                        {r.detail1}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <span className="font-semibold text-[#183626]">{r.v2}</span>
+                                    {r.detail2 && (
+                                      <span className="mt-0.5 block text-[11px] text-[#5C6F64]">
+                                        {r.detail2}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2.5 font-extrabold text-[#183626] whitespace-nowrap">
+                                    {r.win}
+                                  </td>
                                 </tr>
                               ))}
-                              <tr className="font-extrabold text-[#183626]">
-                                <td className="py-2.5">Nilai akhir</td>
-                                <td className="py-2.5">{format4Desimal(k1.skor_akhir)}</td>
-                                <td className="py-2.5">{format4Desimal(k2.skor_akhir)}</td>
-                                <td className="py-2.5">
-                                  {k1.skor_akhir >= k2.skor_akhir ? k1.nama_kost : k2.nama_kost}
+                              <tr className="bg-[#F6F8F1] font-extrabold text-[#183626]">
+                                <td className="px-3 py-2.5">Peringkat sesuai prioritas</td>
+                                <td className="px-3 py-2.5">Peringkat #{rank1}</td>
+                                <td className="px-3 py-2.5">Peringkat #{rank2}</td>
+                                <td className="px-3 py-2.5 whitespace-nowrap">
+                                  {rank1 <= rank2 ? k1.nama_kost : k2.nama_kost}
                                 </td>
                               </tr>
                             </tbody>

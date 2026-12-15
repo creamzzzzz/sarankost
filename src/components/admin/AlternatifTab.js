@@ -49,14 +49,14 @@ function parseDaftarItem(raw) {
 
 function isKriteriaFasilitasBawaan(k) {
   const kode = String(k?.kode || '').trim().toUpperCase();
-  const nama = String(k?.nama || k?.nama_kriteria || '');
-  return kode === 'C4' || /fasilitas/i.test(nama);
+  const nama = String(k?.nama || k?.nama_kriteria || '').trim();
+  return kode === 'C4' || /^fasilitas$/i.test(nama);
 }
 
 function isKriteriaKeamananBawaan(k) {
   const kode = String(k?.kode || '').trim().toUpperCase();
-  const nama = String(k?.nama || k?.nama_kriteria || '');
-  return kode === 'C5' || /aman|keamanan/i.test(nama);
+  const nama = String(k?.nama || k?.nama_kriteria || '').trim();
+  return kode === 'C5' || /^keamanan$/i.test(nama);
 }
 
 function ambilDaftarItemKriteria(k, localMap = {}) {
@@ -68,6 +68,17 @@ function ambilDaftarItemKriteria(k, localMap = {}) {
   if (isKriteriaFasilitasBawaan(k)) {
     const dariDbFas = parseDaftarItem(k.daftar_fasilitas);
     if (dariDbFas) return dariDbFas;
+  }
+
+  // Jika kolom daftar_item di database eksplisit null untuk kriteria tambahan (mode angka), jangan pakai cache lama
+  const hasDbDaftarItemCol = Object.prototype.hasOwnProperty.call(k, 'daftar_item');
+  if (
+    hasDbDaftarItemCol &&
+    k.daftar_item === null &&
+    !isKriteriaFasilitasBawaan(k) &&
+    !isKriteriaKeamananBawaan(k)
+  ) {
+    return null;
   }
 
   const kodeKey = String(k.kode || k.id || '').trim().toUpperCase();
@@ -530,8 +541,8 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
   };
 
   const handleHapus = async (kost) => {
-    if (alternatif.length <= 3) {
-      alert('Minimal harus tersisa 3 alternatif kost untuk perhitungan SAW.');
+    if (alternatif.length <= 8) {
+      alert('Minimal harus tersisa 8 alternatif kost untuk perhitungan SAW.');
       return;
     }
     if (!confirm(`Yakin ingin menghapus ${kost.nama_kost}?`)) return;
@@ -683,7 +694,7 @@ export default function AlternatifTab({ alternatif = [], kriteria = [], onRefres
             })}
           </tbody>
         </table>
-        <p className="mt-3 text-[11px] text-[#5C6F64]">Minimal 3 alternatif.</p>
+        <p className="mt-3 text-[11px] text-[#5C6F64]">Minimal 8 alternatif.</p>
       </div>
 
       {/* Form Tambah / Ubah Alternatif */}
