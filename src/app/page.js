@@ -175,6 +175,13 @@ export default function SaranKostPage() {
     index: 0,
   });
 
+  const [detailKostModal, setDetailKostModal] = useState({
+    open: false,
+    kost: null,
+    rank: null,
+    photoIndex: 0,
+  });
+
   const sceneSrc = sceneIdx < SCENE_CANDIDATES.length ? SCENE_CANDIDATES[sceneIdx] : null;
 
   const handleSceneError = useCallback((failedIdx) => {
@@ -299,6 +306,17 @@ export default function SaranKostPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lightbox.open, lightbox.photos.length]);
 
+  useEffect(() => {
+    if (!detailKostModal.open || lightbox.open) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setDetailKostModal((prev) => ({ ...prev, open: false }));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [detailKostModal.open, lightbox.open]);
+
   const openLightbox = (kost, startIndex = 0) => {
     const photos = getDaftarFoto(kost);
     if (photos.length === 0) return;
@@ -307,6 +325,16 @@ export default function SaranKostPage() {
       namaKost: kost.nama_kost,
       photos,
       index: startIndex,
+    });
+  };
+
+  const openDetailKost = (kost, rank) => {
+    if (!kost) return;
+    setDetailKostModal({
+      open: true,
+      kost,
+      rank,
+      photoIndex: 0,
     });
   };
 
@@ -1438,22 +1466,27 @@ export default function SaranKostPage() {
                         return (
                           <div
                             key={kost.id}
-                            className="rounded-2xl border-2 border-[#183626] bg-white p-4 shadow-[0_4px_0_#1B5E3A]"
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => openDetailKost(kost, idx + 1)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openDetailKost(kost, idx + 1);
+                              }
+                            }}
+                            className="cursor-pointer rounded-2xl border-2 border-[#183626] bg-white p-4 shadow-[0_4px_0_#1B5E3A] transition hover:-translate-y-0.5"
                           >
                             <div className="flex gap-4">
                               <div className="w-28 shrink-0">
                                 {fotoKost ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => openLightbox(kost, 0)}
-                                    className="block w-full overflow-hidden rounded-xl border border-[#183626]"
-                                  >
+                                  <div className="block w-full overflow-hidden rounded-xl border border-[#183626]">
                                     <img
                                       src={fotoKost}
                                       alt={kost.nama_kost}
                                       className="h-24 w-full object-cover"
                                     />
-                                  </button>
+                                  </div>
                                 ) : (
                                   <IlustrasiKamar className="h-24 w-full" />
                                 )}
@@ -1487,6 +1520,7 @@ export default function SaranKostPage() {
                                     href={mapsUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
                                     className="inline-flex items-center gap-1 rounded-full border border-[#183626] bg-[#F7D02C] px-3 py-1 text-[11px] font-extrabold text-[#183626] transition hover:brightness-95"
                                   >
                                     <span>Google Maps</span>
@@ -1503,6 +1537,7 @@ export default function SaranKostPage() {
                                     href={makeWhatsAppUrl(kost)}
                                     target="_blank"
                                     rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
                                     className="inline-flex items-center gap-1 rounded-full border border-[#183626] bg-[#22C55E] px-3 py-1 text-[11px] font-extrabold text-[#183626] transition hover:brightness-95"
                                   >
                                     WhatsApp
@@ -1512,7 +1547,10 @@ export default function SaranKostPage() {
 
                               <button
                                 type="button"
-                                onClick={() => toggleCompare(kost.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleCompare(kost.id);
+                                }}
                                 className={`rounded-full border border-[#183626] px-3 py-1 text-[11px] font-bold transition ${
                                   terpilihBanding
                                     ? 'bg-[#183626] text-white'
@@ -1942,11 +1980,194 @@ export default function SaranKostPage() {
         </div>
       )}
 
+      {/* Modal Detail Kost Versi Besar */}
+      {detailKostModal.open && detailKostModal.kost && (() => {
+        const kost = detailKostModal.kost;
+        const daftarFoto = getDaftarFoto(kost);
+        const activePhotoIdx =
+          daftarFoto.length > 0
+            ? Math.min(detailKostModal.photoIndex, daftarFoto.length - 1)
+            : 0;
+        const activePhotoUrl = daftarFoto[activePhotoIdx] || null;
+        const mapsUrl = getValidMapsUrl(kost.link_gmaps);
+        const terpilihBanding = selectedCompareIds.includes(kost.id);
+
+        return (
+          <div
+            onClick={() => setDetailKostModal((prev) => ({ ...prev, open: false }))}
+            className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/75 p-3 sm:p-5"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative my-auto max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border-2 border-[#183626] bg-white p-5 shadow-[0_6px_0_#1B5E3A] sm:p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {detailKostModal.rank && (
+                    <span className="inline-block rounded-full bg-[#DCEAD7] px-3 py-1 text-xs font-extrabold text-[#183626]">
+                      Peringkat #{detailKostModal.rank}
+                    </span>
+                  )}
+                  {kost.jenis_kost && (
+                    <span className="inline-block rounded-full border border-[#183626] bg-[#F6F8F1] px-3 py-1 text-xs font-bold text-[#183626]">
+                      Kost {kost.jenis_kost}
+                    </span>
+                  )}
+                  {detailKostModal.rank === 1 && (
+                    <span className="inline-block rounded-full border border-[#183626] bg-[#F7D02C] px-3 py-1 text-xs font-extrabold text-[#183626]">
+                      Paling cocok
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDetailKostModal((prev) => ({ ...prev, open: false }))}
+                  className="rounded-full border-2 border-[#183626] bg-[#F7D02C] px-3.5 py-1 text-xs font-extrabold text-[#183626] transition hover:brightness-95"
+                >
+                  Tutup ✕
+                </button>
+              </div>
+
+              <div className="mt-4">
+                {activePhotoUrl ? (
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => openLightbox(kost, activePhotoIdx)}
+                      className="group relative block w-full overflow-hidden rounded-2xl border-2 border-[#1B5E3A] focus:outline-none"
+                      title="Klik untuk memperbesar foto"
+                    >
+                      <img
+                        src={activePhotoUrl}
+                        alt={kost.nama_kost}
+                        className="h-56 w-full object-cover transition duration-200 group-hover:scale-105 sm:h-64"
+                      />
+                      <span className="absolute bottom-2.5 right-2.5 rounded-full bg-[#183626]/85 px-3 py-1 text-[11px] font-bold text-white">
+                        {daftarFoto.length > 1
+                          ? `Foto ${activePhotoIdx + 1}/${daftarFoto.length} · Perbesar`
+                          : 'Perbesar foto'}
+                      </span>
+                    </button>
+
+                    {daftarFoto.length > 1 && (
+                      <div className="flex gap-2 overflow-x-auto pb-1">
+                        {daftarFoto.map((src, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() =>
+                              setDetailKostModal((prev) => ({ ...prev, photoIndex: idx }))
+                            }
+                            className={`shrink-0 overflow-hidden rounded-xl border-2 transition ${
+                              activePhotoIdx === idx
+                                ? 'border-[#183626] ring-2 ring-[#F7D02C]'
+                                : 'border-transparent opacity-65 hover:opacity-100'
+                            }`}
+                          >
+                            <img
+                              src={src}
+                              alt={`${kost.nama_kost} - Foto ${idx + 1}`}
+                              className="h-14 w-20 object-cover"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <IlustrasiKamar className="h-52 w-full" />
+                )}
+              </div>
+
+              <div className="mt-4">
+                <h3 className="break-words text-xl font-extrabold text-[#183626] sm:text-2xl">
+                  {kost.nama_kost}
+                </h3>
+                <p className="mt-1 text-sm font-bold text-[#1B5E3A]">
+                  {formatRupiah(kost.harga_bulanan)}/bulan · {kost.jarak_meter} m ke kampus
+                </p>
+
+                <div className="mt-2.5 rounded-2xl border border-[#183626]/15 bg-[#FFFDF4] px-3.5 py-2.5 text-xs text-[#183626]">
+                  <span className="font-extrabold">Alamat lengkap: </span>
+                  <span className="break-words leading-relaxed text-[#4A5D52]">
+                    {kost.alamat || 'Sekitar Unika De La Salle Manado'}
+                  </span>
+                </div>
+
+                {detailKostModal.rank === 1 && (
+                  <p className="mt-2.5 text-xs leading-relaxed text-[#4A5D52]">
+                    {getAlasanJuara(kost, hasilRanking)}
+                  </p>
+                )}
+
+                {renderRincianKriteriaKost(kost, 'featured')}
+
+                {hasValidWhatsApp(kost) && (
+                  <p className="mt-2.5 text-xs text-[#4A5D52]">
+                    <b className="font-extrabold text-[#183626]">Kontak WhatsApp:</b>{' '}
+                    {kost.kontak_wa}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 pt-4">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {mapsUrl ? (
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#183626] bg-[#F7D02C] px-4 py-1.5 text-xs font-extrabold text-[#183626] transition hover:brightness-95"
+                    >
+                      <span>Buka di Google Maps</span>
+                      <span aria-hidden="true">↗</span>
+                    </a>
+                  ) : (
+                    <span className="inline-block rounded-full border border-slate-300 bg-slate-100 px-3.5 py-1.5 text-[11px] font-semibold text-slate-500">
+                      Link Google Maps belum tersedia
+                    </span>
+                  )}
+
+                  {hasValidWhatsApp(kost) ? (
+                    <a
+                      href={makeWhatsAppUrl(kost)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 rounded-full border-2 border-[#183626] bg-[#22C55E] px-4 py-1.5 text-xs font-extrabold text-[#183626] transition hover:brightness-95"
+                    >
+                      <span className="h-2.5 w-2.5 rounded-full bg-white" />
+                      Hubungi via WhatsApp
+                    </a>
+                  ) : (
+                    <span className="inline-block rounded-full border border-slate-300 bg-slate-100 px-3.5 py-1.5 text-[11px] font-semibold text-slate-500">
+                      Kontak WhatsApp belum tersedia
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => toggleCompare(kost.id)}
+                  className={`rounded-full border-2 border-[#183626] px-4 py-1.5 text-xs font-extrabold transition ${
+                    terpilihBanding
+                      ? 'bg-[#183626] text-white'
+                      : 'bg-white text-[#183626] hover:bg-slate-100'
+                  }`}
+                >
+                  {terpilihBanding ? 'Terpilih banding' : 'Pilih banding'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Modal Lightbox Galeri Foto Kost */}
       {lightbox.open && (
         <div
           onClick={() => setLightbox((prev) => ({ ...prev, open: false }))}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
